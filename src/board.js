@@ -63,6 +63,8 @@ export class Board {
     this.rank = 0;         // the place of that name's best on the board (1 = first), once known
     this.best = 0;         // that name's best as the board holds it, once known
     this.dirty = false;    // something has been offered since the board was last read
+    this.again = false;    // a score was offered while a run was going
+    this.onchange = null;  // called, if set, each time `sent` or `rank` changes
     this.queue = [];
     const k = load(KEEP);
     if (k && Array.isArray(k.queue)) this.queue = k.queue.filter((q) => plausible(q) && nameOk(q.name)).slice(0, 8);
@@ -73,6 +75,7 @@ export class Board {
     if (this.on && this.queue.length) this.flush();
   }
   get on() { return !!this.cfg; }
+  tell() { if (this.onchange) this.onchange(); }
   save() { keep(KEEP, JSON.stringify({ queue: this.queue, rows: (this.rows || []).slice(0, TOP), count: this.count })); }
   root() { return `projects/${this.cfg.project}/databases/${this.cfg.database || '(default)'}/documents`; }
   async call(path, body) {
@@ -108,20 +111,26 @@ export class Board {
     const i = this.queue.findIndex((q) => q.name === name), was = i >= 0 ? this.queue.splice(i, 1)[0] : null;
     this.queue.unshift(was && was.score > score ? was : entry);
     if (this.queue.length > 8) this.queue.pop();
-    this.who = name; this.sent = 'sending'; this.rank = 0; this.best = 0; this.dirty = true; this.save();
+    this.who = name; this.sent = 'sending'; this.rank = 0; this.best = 0; this.dirty = true; this.save(); this.tell();
+    if (this.flushing) this.again = true; // the run that is going may be past sending by now
     return this.flush();
   }
-  // Sends what is waiting. One run at a time: a call made while one is going joins it.
+  // Sends what is waiting. One run at a time: a call made while one is going joins it. The run makes another pass only
+  // if a score was offered during the last one, so that with no connection it stops and does not go round by itself.
   flush() {
     if (!this.on) return Promise.resolve();
-    if (!this.flushing) this.flushing = this.send().catch(() => {}).then(() => { this.flushing = null; });
+    if (!this.flushing) this.flushing = this.run();
     return this.flushing;
+  }
+  async run() {
+    do { this.again = false; await this.send().catch(() => {}); } while (this.again && this.queue.length);
+    this.flushing = null;
   }
   async send() {
     let shown = 0;
     while (this.queue.length) {
-      const q = this.queue[0], mine = q.name === this.who; // (only the name offered last is reported on)
-      const say = (sent, best) => { if (!mine) return; this.sent = sent; if (best) this.best = shown = best; };
+      const q = this.queue[0];
+      const say = (sent, best) => { if (q.name !== this.who) return; /* only the name offered last is reported on */ this.sent = sent; if (best) this.best = shown = best; this.tell(); };
       const res = await this.call(':commit', { writes: [{
         update: { name: `${this.root()}/${this.cfg.collection}/${q.name}`, fields: { name: { stringValue: q.name }, score: num(q.score), wave: num(q.wave), kills: num(q.kills), streak: num(q.streak), v: num(VERSION) } },
         updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
@@ -145,8 +154,8 @@ export class Board {
       if (res.status === 400 && res.json && res.json.error && res.json.error.status === 'INVALID_ARGUMENT') { drop(); say('refused'); continue; }
       say('waiting'); break;
     }
-    if (this.sent === 'sending' && this.queue.some((q) => q.name === this.who)) this.sent = 'waiting'; // (held up behind another)
-    if (shown) { const r = await this.place(shown); if (this.best === shown) this.rank = r; }
+    if (this.sent === 'sending' && this.queue.some((q) => q.name === this.who)) { this.sent = 'waiting'; this.tell(); } // (held up behind another)
+    if (shown) { const r = await this.place(shown); if (this.best === shown) { this.rank = r; this.tell(); } }
   }
 
   // ---- reading the board (name: the player's own, to find their row if it lies below the ones read)

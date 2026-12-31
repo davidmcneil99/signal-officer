@@ -310,3 +310,55 @@ test('scoreCap and plausible', () => {
   assert.equal(plausible(null), false);
   assert.equal(plausible(GAME), true);
 });
+
+test('the board tells of each change: accepted at once, its place when that is known', async () => {
+  serve(accepting(6, 43));
+  const b = new Board(CFG), seen = [];
+  b.onchange = () => seen.push([b.sent, b.rank, b.count]);
+  await b.post(GAME);
+  assert.deepEqual(seen, [['sending', 0, 0], ['sent', 0, 0], ['sent', 7, 43]]);
+});
+test('the board tells of a score that has to wait', async () => {
+  const b = new Board(CFG), seen = [];
+  b.onchange = () => seen.push(b.sent);
+  await b.post(GAME);
+  assert.deepEqual(seen, ['sending', 'waiting']);
+});
+
+// ---- a score offered while an earlier one is still being dealt with
+const committed = () => calls.filter((c) => c.url.endsWith(':commit')).map((c) => c.body.writes[0].update.fields.name.stringValue);
+const soon = () => new Promise((r) => setTimeout(r, 5));
+// holds back the first request that `which` picks, until let go
+function holdFirst(which) {
+  const real = globalThis.fetch; let go, held = false;
+  const gate = new Promise((r) => { go = r; });
+  setGlobal('fetch', async (url, opt) => { if (!held && which(url)) { held = true; await gate; } return real(url, opt); });
+  return go;
+}
+test("a score offered while the last one's place is being looked up is sent in the same run", async () => {
+  serve(accepting(0, 2));
+  const go = holdFirst((url) => url.endsWith(':runAggregationQuery'));
+  const b = new Board(CFG);
+  const first = b.post({ ...GAME, name: 'AB' }); await soon();
+  assert.equal(b.sent, 'sent');
+  const second = b.post({ ...GAME, name: 'CD' }); go(); await Promise.all([first, second]);
+  assert.deepEqual(committed(), ['AB', 'CD']);
+  assert.equal(b.who, 'CD'); assert.equal(b.sent, 'sent'); assert.equal(b.rank, 1);
+  assert.deepEqual(b.queue, []); assert.equal(b.flushing, null);
+});
+test('two scores offered in quick succession with no connection: one more try, then both wait', async () => {
+  const b = new Board(CFG);
+  await Promise.all([b.post({ ...GAME, name: 'AB' }), b.post({ ...GAME, name: 'CD' })]);
+  await soon();
+  assert.deepEqual(committed(), ['AB', 'CD']); assert.equal(calls.length, 2, 'and no more on its own');
+  assert.equal(b.sent, 'waiting');
+  assert.deepEqual(b.queue.map((q) => q.name), ['CD', 'AB']);
+});
+test("the reply to an earlier name's score is not reported as the later one's", async () => {
+  serve((url, body) => (url.endsWith(':commit') && body.writes[0].update.fields.name.stringValue === 'CD' ? [503, {}] : accepting()(url, body)));
+  const go = holdFirst((url) => url.endsWith(':commit'));
+  const b = new Board(CFG), seen = [];
+  const first = b.post({ ...GAME, name: 'AB' }); const second = b.post({ ...GAME, name: 'CD' });
+  b.onchange = () => seen.push(b.sent); go(); await Promise.all([first, second]);
+  assert.ok(!seen.includes('sent'), seen.join()); assert.equal(b.sent, 'waiting'); assert.equal(b.best, 0);
+});

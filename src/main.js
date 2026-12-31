@@ -8,6 +8,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 import { MORSE, Keyer, Signaller } from './morse.js';
 import { Drill, TIPS, tipFor, firstPick } from './drill.js';
+import { Board, boardConfig, localBests, keepLocal, storedName, storeName, plausible } from './board.js';
+import { boardView, bestsView, paintBoard } from './boardSheet.js';
+import { CallSign } from './callsign.js';
 import { Diag, flashDelta } from './diag.js';
 import { createCampaignView } from './campaignView.js';
 import { LEVELS, levelFrom, NODES, heldTowns, gatesSecured } from './campaign.js';
@@ -400,6 +403,9 @@ const game = {
   kind: 'arcade', level: 'recruit', mode: 'title', paused: false, time: 0, wave: 0, score: 0, streak: 0, best: 0, hp: 5,
   enemies: [], toSpawn: 0, spawnTimer: 0, waveGap: 0, timers: [], tape: [], log: [], kills: 0, sent: 0, errors: 0,
   hit: 0, swallow: false,
+  signing: false, // the card for signing the report is up
+  offered: false, // this game's end has been offered to the board
+  boardOpen: false, // the board sheet is up, in the place of the title or end card
 };
 const keyer = new Keyer({ ditMax: DIT_MAX });
 const signaller = new Signaller({ letterGap: 620 });
@@ -509,6 +515,8 @@ function sheetForDrill() {
 }
 // kind: 'drill' | 'arcade' | 'campaign'
 function begin(kind) {
+  if (game.signing) return;
+  if (game.boardOpen) return;
   if (!(game.mode === 'title' || (game.mode === 'over' && game.canRestart))) return;
   sound.init(); game.canRestart = false;
   $('sheet-list').style.display = '';
@@ -598,12 +606,14 @@ function finishDrill(skipped) {
 }
 function startGame(withDrill, kind = 'arcade') {
   if (camp) camp.stop();
+  closeSign(); closeBoard();
   dressSheet();
   game.kind = kind;
   game.enemies.forEach((e) => e.dispose()); game.enemies = [];
   fx.clearDecals();
   game.drill = null; coach();
-  Object.assign(game, { mode: 'playing', paused: false, waveGap: 0, score: 0, streak: 0, best: 0, hp: 5, tape: [], log: [], kills: 0, sent: 0, errors: 0, timers: [], time: 0 });
+  Object.assign(game, { mode: 'playing', paused: false, waveGap: 0, score: 0, streak: 0, best: 0, hp: 5, tape: [], log: [], kills: 0, sent: 0, errors: 0, timers: [], time: 0, offered: false });
+  resultLine();
   signaller.cancel(); signaller.setTargets([]);
   $('sheet').classList.add('off'); $('veil').classList.add('off');
   if (kind === 'campaign') { game.wave = 0; game.toSpawn = 0; camp.start(game.level); game.hp = camp.c.hqHp; hud(); drawLog(); }
@@ -612,20 +622,203 @@ function startGame(withDrill, kind = 'arcade') {
 }
 function gameOver() {
   diag.log('game-over', { wave: game.wave, score: game.score, kills: game.kills, errors: game.errors });
-  game.mode = 'over';
+  game.mode = 'over'; game.offered = false;
+  // (a shot still in the air has counted in the streak but not yet as a kill)
+  const kept = game.kind === 'arcade' && !game.drill && game.score > 0;
+  if (kept) { keepLocal({ score: game.score, wave: game.wave, kills: game.kills, streak: Math.min(game.best, game.kills) }); offerBest(); }
   for (let i = 0; i < 6; i++) after(i * 0.28, () => { fx.explosion(HQ_POS.clone().add(V3(rand(-0.7, 0.7), 0, rand(-0.6, 0.6))), rand(1, 1.7)); sound.boom(1.2); });
-  after(2.4, () => {
+  // hold: how long its buttons wait (they appear where SEND and SKIP were, under a finger that may tap twice)
+  const endCard = (hold = 0) => {
     dressSheet();
     $('sheet-stamp').textContent = 'MOST SECRET';
     $('sheet-title').textContent = 'PORT HALDEN LOST';
     $('sheet-sub').innerHTML = `Signals closed down at ${clock()} hrs`;
     $('sheet-wire').innerHTML = `Held through wave ${game.wave} stop<br>${game.kills} enemy units destroyed stop<br>Score ${game.score} &nbsp; best streak ${game.best} stop`;
     $('sheet-list').style.display = 'none';
-    sheetForDrill();
+    sheetForDrill(); resultLine();
     $('sheet').classList.remove('off'); $('veil').classList.remove('off');
-    game.canRestart = true;
+    if (hold) after(hold, () => { game.canRestart = true; }); else game.canRestart = true;
+  };
+  after(2.4, () => {
+    if (!kept || !board.on || storedName() || !canKeepName()) { endCard(); return; }
+    $('veil').classList.remove('off');
+    openSign((name) => { if (name) offerBest(); endCard(0.5); });
   });
 }
+
+// ---- the leaderboard: a finished arcade game is kept on this device, signed for in morse, and offered to the board
+const board = new Board(boardConfig(new URLSearchParams(location.search)));
+board.onchange = resultLine;
+let sign = null, signThen = null; // the call sign being keyed, and what to do once it is sent or skipped
+for (const [ch, code] of Object.entries(MORSE)) {
+  const cell = document.createElement('div'), letter = document.createElement('b'); cell.dataset.ch = ch; letter.textContent = ch;
+  cell.append(letter, ...marks(code)); $('sign-chart').append(cell);
+}
+function marks(code) { return [...code].map((c) => { const m = document.createElement('span'); m.className = c === '.' ? 'dot' : 'dash'; return m; }); }
+// what became of the score last offered; nothing until that is known
+function resultText(b) {
+  if (b.sent === 'sent') return b.rank && b.count ? `NEW BEST · PLACE ${b.rank} OF ${b.count}` : 'NEW BEST';
+  if (b.sent === 'kept') return `YOUR BEST STANDS: ${b.best.toLocaleString('en-GB')}`;
+  return b.sent === 'waiting' ? 'WAITING FOR A LINE' : '';
+}
+// the line on the arcade end card (a reply that comes after the player has gone on to something else is not shown)
+function resultLine() {
+  const on = game.offered && game.mode === 'over' && game.kind === 'arcade';
+  $('sheet-result').classList.toggle('on', on);
+  $('sheet-result').textContent = on ? resultText(board) : '';
+}
+// Offers the best game kept on this device under the stored call sign; the board itself refuses what is no better.
+function offerBest() {
+  const name = storedName(), best = localBests().find(plausible);
+  if (!board.on || !name || !best) return Promise.resolve();
+  game.offered = true;
+  return board.post({ ...best, name });
+}
+// Can this device keep a call sign? Where it cannot, a player would be asked to sign after every game, for nothing.
+function canKeepName() {
+  if (storedName()) return true;
+  storeName('A'); const kept = storedName() === 'A'; storeName('');
+  return kept;
+}
+// then(name) is called on SEND, once the name is stored, and then(null) on SKIP. text: a name to start from
+function openSign(then, text = '') {
+  cancelPress();
+  sign = new CallSign({ text }); signThen = then; game.signing = true; game.swallow = false;
+  $('hint').style.opacity = 0;
+  $('sign-input').value = sign.text;
+  $('sign').classList.remove('off'); paintSign(); paintCode(sign.code);
+}
+function closeSign() {
+  if (!sign) return;
+  cancelPress();
+  if ($('sign').contains(document.activeElement)) document.activeElement.blur(); // (puts a phone's keyboard away)
+  sign = null; signThen = null; game.signing = false;
+  $('sign').classList.add('off');
+}
+function endSign(name) { const then = signThen; closeSign(); if (then) then(name); }
+function sendSign() {
+  if (!sign) return;
+  cancelPress();
+  // a letter whose pause is still running is meant to be in the name; one that is no letter is shown, and nothing is sent
+  if (tickSign(Infinity).some((ev) => ev.type === 'bad') || !sign.ok()) return;
+  const name = sign.value();
+  storeName(name); endSign(name);
+}
+function rubOut() {
+  if (!sign) return;
+  sign.rub(); $('sign-input').value = sign.text; paintSign(); paintCode(sign.code);
+  if (sign.mode === 'type') $('sign-input').focus(); // or the next ENTER or space would press RUB OUT again
+}
+function swapSign() {
+  if (!sign) return;
+  cancelPress(); sign.setMode(sign.mode === 'key' ? 'type' : 'key');
+  $('sign-input').value = sign.text; paintSign(); paintCode(sign.code);
+  if (sign.mode === 'type') $('sign-input').focus(); else $('sign-swap').blur();
+}
+// would SEND do anything? (it finishes a half-keyed letter itself)
+function canSend() { return sign.ok() || (sign.mode === 'key' && !!sign.code); }
+function paintSign() {
+  const typing = sign.mode === 'type';
+  $('sign').classList.toggle('typing', typing); $('sign-swap').textContent = typing ? 'KEY INSTEAD' : 'TYPE INSTEAD';
+  $('sign-name').textContent = sign.text; $('sign-send').disabled = !canSend();
+  for (const cell of $('sign-chart').children) cell.classList.toggle('lit', cell.dataset.ch === sign.last);
+}
+function paintCode(code, bad = false) {
+  clearTimeout(paintCode._t);
+  $('sign-code').replaceChildren(...marks(code)); $('sign-strip').classList.toggle('bad', bad);
+  $('sign-send').disabled = !canSend();
+  if (bad) paintCode._t = setTimeout(() => { if (sign) paintCode(sign.code); }, 400);
+}
+// ends a letter whose pause has run out
+function tickSign(t) {
+  const evs = sign.tick(t);
+  for (const ev of evs) signEvent(ev);
+  return evs;
+}
+function signEvent(ev) {
+  if (ev.type === 'letter') { sound.letter(); paintSign(); paintCode(''); }
+  else { sound.error(); paintCode(ev.code || '', true); } // no such letter, or no room for another
+}
+function typeSign(ev) {
+  if (!sign || sign.mode !== 'type') return;
+  const box = $('sign-input'), at = box.selectionStart, clean = sign.typed(box.value);
+  // (a phone keyboard in the middle of a word loses its place if the box is rewritten under it)
+  if (!ev.isComposing && box.value !== clean) { box.value = clean; box.setSelectionRange(at, at); }
+  paintSign();
+}
+// While signing, the keyboard is the card's alone. When typing, keys go to the text box and nothing here acts on them
+// but ENTER and ESC.
+function signKey(ev) {
+  if (ev.isComposing) return;
+  const typing = sign.mode === 'type', enter = ev.code === 'Enter' || ev.key === 'Enter';
+  if (typing && (enter || ev.code === 'Space') && ev.target.tagName === 'BUTTON') return; // the button's own press
+  if (enter) { ev.preventDefault(); if (!ev.repeat) sendSign(); }
+  else if (ev.code === 'Escape') { ev.preventDefault(); if (!ev.repeat) rubOut(); }
+  else if (typing) { if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key && ev.key.length === 1) $('sign-input').focus(); }
+  else if (ev.code === 'Space') { ev.preventDefault(); if (!ev.repeat) press(); }
+}
+$('sign-send').addEventListener('click', sendSign);
+$('sign-rub').addEventListener('click', rubOut);
+$('sign-rub').addEventListener('mousedown', (ev) => ev.preventDefault()); // the text box keeps the focus, and a phone its keyboard
+$('sign-swap').addEventListener('click', swapSign);
+$('sign-skip').addEventListener('click', () => endSign(null));
+$('sign-input').addEventListener('input', typeSign);
+$('sign-input').addEventListener('compositionend', typeSign);
+
+// ---- seeing the board: the shared scores or, with no board, the best games on this device. It takes the place of the
+// title card or the arcade end card, and gives it back when it is closed; it is never shown during play.
+let reading = null, readAgain = false; // the board being read, and whether to read it once more after that
+let tapFrom = 0; // when one card takes another's place, taps count again from here: a double tap must not press both (by when the tap was made: a slow phone may come to it late)
+document.addEventListener('click', (ev) => { if (ev.detail && ev.timeStamp < tapFrom) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+$('m-board').textContent = board.on ? 'LEADERBOARD' : 'YOUR BEST GAMES';
+function canOpenBoard() { return !game.signing && !game.boardOpen && (game.mode === 'title' || (game.mode === 'over' && game.kind === 'arcade' && !!game.canRestart)); }
+function openBoard() {
+  if (!canOpenBoard()) return;
+  if (board.on) readBoard();
+  showBoard();
+}
+function showBoard() {
+  cancelPress(); tapFrom = performance.now() + 500;
+  game.boardOpen = true; $('m-board').blur();
+  $('sheet').classList.add('off'); $('board').classList.remove('off');
+  drawBoard();
+}
+function closeBoard() {
+  if (!game.boardOpen) return;
+  tapFrom = performance.now() + 500;
+  game.boardOpen = false; $('board-close').blur();
+  $('board').classList.add('off'); $('sheet').classList.remove('off');
+}
+function drawBoard() {
+  if (!game.boardOpen) return;
+  $('board-name').style.display = board.on && canKeepName() ? '' : 'none';
+  const view = board.on ? boardView(board, { name: storedName(), touch: TOUCH }) : bestsView(localBests());
+  paintBoard(document, { card: $('board'), title: $('board-title'), rows: $('board-rows'), own: $('board-own'), state: $('board-state') }, view);
+}
+// One reading at a time. again: read once more even if the board was read just now (the call sign has changed).
+function readBoard(again = false) {
+  if (reading) { readAgain = readAgain || again; return; }
+  const done = () => { reading = null; if (readAgain) { readAgain = false; readBoard(true); } drawBoard(); };
+  reading = Promise.resolve(board.refresh(storedName(), again)).then(done, done);
+}
+function changeName() {
+  if (!game.boardOpen || !board.on || !canKeepName()) return;
+  const was = storedName();
+  game.boardOpen = false; $('board').classList.add('off'); $('board-name').blur();
+  tapFrom = performance.now() + 500;
+  openSign((name) => {
+    if (name && name !== was) { offerBest(); readBoard(true); }
+    showBoard();
+  }, was);
+}
+// While the board is open the keyboard is its alone: ESC closes it, and a button that has the focus keeps its own keys.
+function boardKey(ev) {
+  if (ev.code === 'Escape') { ev.preventDefault(); closeBoard(); return; }
+  if ((ev.code === 'Space' || ev.code === 'Enter') && !$('board').contains(ev.target)) ev.preventDefault();
+}
+$('m-board').addEventListener('click', openBoard);
+$('board-name').addEventListener('click', changeName);
+$('board-close').addEventListener('click', closeBoard);
 
 function aim(unit, target) {
   const t = unit.userData.turret; if (!t) return;
@@ -749,7 +942,11 @@ function refreshTargets() {
 function press() {
   sound.init();
   if (game.paused) return; // the pause card's own buttons resume or leave
-  if (keyer.down(performance.now())) {
+  if (game.boardOpen) return;
+  if (sign && sign.mode === 'type') return;
+  const now = performance.now();
+  if (keyer.down(now)) {
+    if (sign) { tickSign(now); sign.down(now); } // (a pause that ran out while the page was stalled ends its letter first)
     sound.keyDown(); drawTape();
     probe.presses++;
     probe.win = { n: probe.presses, until: performance.now() + 450, base: probe.idle, frames: [], lamp: 0, fx: 0, hit: 0 };
@@ -762,13 +959,19 @@ function release() {
   diag.log('key', { n: probe.presses, held: heldMs, sym, mode: game.mode, drill: game.drill ? game.drill.index : undefined });
   sound.keyUp();
   if (game.swallow) { game.swallow = false; drawTape(); return; }
+  if (sign) { for (const ev of sign.mark(sym, performance.now())) signEvent(ev); if (sign.code) paintCode(sign.code); drawTape(); return; }
   if (game.mode !== 'playing' || game.paused) { drawTape(); return; }
   handle(refreshTargets());
   handle(signaller.symbol(sym, performance.now()));
   drawTape();
 }
-function cancelPress() { if (keyer.isDown) { keyer.isDown = false; sound.keyUp(); drawTape(); } }
+function cancelPress() {
+  if (!keyer.isDown) return;
+  keyer.isDown = false; sound.keyUp(); drawTape();
+  if (sign) { sign.setMode(sign.mode); paintCode(''); } // its release will never come: the half-keyed letter is let go
+}
 function dropTarget() {
+  if (game.signing) { rubOut(); return; }
   // letting go wipes the letters already keyed on that tag: it must be keyed again from the start
   if (game.kind === 'campaign' && camp) camp.drop();
   const had = game.enemies.find((e) => e.locked && e.state === 'alive');
@@ -808,8 +1011,9 @@ function toMenu() {
   fx.clearDecals();
   game.drill = null; coach();
   signaller.cancel(); signaller.setTargets([]);
-  Object.assign(game, { mode: 'title', kind: 'arcade', paused: false, canRestart: false, timers: [], tape: [], hp: 5, wave: 0, score: 0, streak: 0 });
+  Object.assign(game, { mode: 'title', kind: 'arcade', paused: false, canRestart: false, offered: false, timers: [], tape: [], hp: 5, wave: 0, score: 0, streak: 0 });
   dressSheet();
+  closeSign(); resultLine();
   for (const [id, html] of Object.entries(TITLE_SHEET)) $(id).innerHTML = html;
   $('sheet-list').style.display = '';
   sheetForDrill();
@@ -852,6 +1056,8 @@ $('b-mute').addEventListener('click', toggleMute);
 // hooks for the Android shell: pause when the app leaves the screen, and let the sound sleep and wake
 window.__G = { pause: () => togglePause(true), audio: { sleep: () => sound.sleep(), wake: () => sound.wake() } };
 window.addEventListener('keydown', (ev) => {
+  if (game.signing) { signKey(ev); return; }
+  if (game.boardOpen) { boardKey(ev); return; }
   const menu = game.mode === 'title' || (game.mode === 'over' && game.canRestart);
   if (menu && !ev.repeat && (ev.code === 'Space' || ev.code === 'Enter')) { ev.preventDefault(); begin(tryFirst()); game.swallow = true; keyer.down(performance.now()); return; }
   if (menu && ev.code === 'KeyD') { begin('drill'); return; }
@@ -864,10 +1070,10 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.code === 'KeyL') saveLog();
   else if (game.kind === 'campaign' && game.mode === 'playing' && ['Digit1', 'Digit2', 'Digit3'].includes(ev.code)) camp.setMode(['map', 'roads', 'form'][+ev.code.slice(5) - 1]);
 });
-window.addEventListener('keyup', (ev) => { if (ev.code === 'Space' || ev.code === 'Enter') { ev.preventDefault(); release(); } });
+window.addEventListener('keyup', (ev) => { if (sign && sign.mode === 'type') return; if (game.boardOpen && $('board').contains(ev.target)) return; if (ev.code === 'Space' || ev.code === 'Enter') { ev.preventDefault(); release(); } });
 canvas.addEventListener('pointerdown', (ev) => {
-  ev.preventDefault(); canvas.setPointerCapture?.(ev.pointerId);
-  if (game.mode === 'playing' && !game.paused && onDropButton(ev.clientX, ev.clientY)) { dropAnim.pointer = ev.pointerId; pressDrop(); return; }
+  ev.preventDefault(); if (game.signing && ev.timeStamp < tapFrom) return; canvas.setPointerCapture?.(ev.pointerId);
+  if (((game.mode === 'playing' && !game.paused) || game.signing) && onDropButton(ev.clientX, ev.clientY)) { dropAnim.pointer = ev.pointerId; pressDrop(); return; }
   // the workspace selector (campaign): MAP / ROADS / FORM
   const sheet = game.mode === 'playing' && !game.paused && game.kind === 'campaign' ? camp.hitSwitch(ev.clientX, ev.clientY) : null;
   if (sheet) { camp.setMode(sheet); return; }
@@ -918,6 +1124,7 @@ function update(dt) {
     handle(refreshTargets());
     handle(signaller.tick(now));
   }
+  if (sign) { tickSign(now); $('sign-bar').firstElementChild.style.width = sign.left(now) * 100 + '%'; }
 
   // enemies
   const buf = signaller.buffer, lockedId = signaller.lockedId, pv = signaller.preview();
@@ -1078,6 +1285,7 @@ requestAnimationFrame(frame);
 window.__game = {
   game, signaller, keyer, fx, scene, camera, renderer, own, sound,
   start() { if (game.mode !== 'playing') { sound.init(); startGame(); } },
+  board, get sign() { return sign; }, localBests, gameOver, openBoard, closeBoard,
   spawn, kill, hqPos: () => HQ_POS,
   // which on-screen messages overlap the map sheet right now (there should never be any)
   overMap() {
