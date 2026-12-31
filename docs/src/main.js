@@ -7,10 +7,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 import { MORSE, Keyer, Signaller } from './morse.js';
-import { Drill, TIPS, tipFor } from './drill.js';
+import { Drill, TIPS, tipFor, firstPick } from './drill.js';
 import { Diag, flashDelta } from './diag.js';
 import { createCampaignView } from './campaignView.js';
-import { LEVELS, NODES, heldTowns, gatesSecured } from './campaign.js';
+import { LEVELS, levelFrom, NODES, heldTowns, gatesSecured } from './campaign.js';
+import { nightLine, fallLine, Slip } from './campaignReports.js';
 const NODES_N = NODES.length;
 import { MAP_W, MAP_H, MAP_CZ, ROUTES, HQ, FRIENDLY, smoothPath, heightAt } from './geo.js';
 import * as TX from './textures.js';
@@ -117,10 +118,8 @@ const blobTex = ctex(TX.paintShadowBlob());
   flat(MAP_W + 0.1, MAP_H + 0.1, edge, 0.07, 0.003, MAP_CZ + 0.08).receiveShadow = false;
   flat(MAP_W + 0.28, MAP_H + 0.28, edge.clone(), 0.1, 0.002, MAP_CZ + 0.12).material.opacity = 0.14;
 }
-{
-  const m = paperMat(mapTex); m.bumpMap = new THREE.CanvasTexture(TX.paintPaperBump()); m.bumpScale = 2.2;
-  flat(MAP_W, MAP_H, m, 0, 0.01, MAP_CZ);
-}
+const mapMat = paperMat(mapTex); mapMat.bumpMap = new THREE.CanvasTexture(TX.paintPaperBump()); mapMat.bumpScale = 2.2;
+flat(MAP_W, MAP_H, mapMat, 0, 0.01, MAP_CZ);
 [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
   const p = MD.buildPin(); p.position.set(sx * (MAP_W / 2 - 0.22), 0.012, MAP_CZ + sz * (MAP_H / 2 - 0.22)); scene.add(p);
 });
@@ -398,7 +397,7 @@ class Enemy {
 
 // ------------------------------------------------------------------ game
 const game = {
-  kind: 'arcade', level: 'regular', mode: 'title', paused: false, time: 0, wave: 0, score: 0, streak: 0, best: 0, hp: 5,
+  kind: 'arcade', level: 'recruit', mode: 'title', paused: false, time: 0, wave: 0, score: 0, streak: 0, best: 0, hp: 5,
   enemies: [], toSpawn: 0, spawnTimer: 0, waveGap: 0, timers: [], tape: [], log: [], kills: 0, sent: 0, errors: 0,
   hit: 0, swallow: false,
 };
@@ -416,12 +415,14 @@ function hud() {
   $('l-b').textContent = t.b[0]; $('score').textContent = t.b[1];
   $('l-c').textContent = t.c[0]; $('streak').textContent = t.c[1];
   const pips = $('pips'), max = inCamp ? camp.c.cfg.hqHp : 5;
+  pips.classList.toggle('many', max > 6);
   if (pips.children.length !== max) { pips.innerHTML = ''; for (let i = 0; i < max; i++) { const d = document.createElement('div'); d.className = 'pip'; pips.appendChild(d); } }
   [...pips.children].forEach((d, i) => d.classList.toggle('lost', i >= game.hp));
 }
 // News from the field. Nothing is ever shown over the map: on a PC it is a cue card laid on the desk at the
 // bottom right, on a phone one line in the margin above the map.
 function banner(t, s = '', secs = 2.6) {
+  if (game.kind === 'campaign' && game.mode === 'playing') { news(t, s, secs); return; }
   if (TOUCH) { note(s ? `${t} · ${s}` : t, Math.max(2.6, Math.min(secs, 6))); return; }
   card(t, s, Math.max(7, secs + 4));
 }
@@ -429,6 +430,17 @@ function note(text, secs = 3) {
   $('note').textContent = text; $('note').classList.add('show'); document.body.classList.add('noting');
   clearTimeout(note._t); note._t = setTimeout(clearNote, secs * 1000);
 }
+// The campaign's news. On a phone it has a slip of its own in the margin below the map, so that it never covers the
+// order line or the briefing above the map, which the player is working from.
+function news(t, s = '', secs = 4) {
+  if (!TOUCH) { card(t, s, Math.max(7, secs + 4)); return; }
+  $('news-t').textContent = t; $('news-s').textContent = s; $('news').classList.add('show');
+  slip.up(game.time, secs); // update() takes it down
+  // the game's clock stands still while it is paused: a word said then (SOUND OFF, LOG SAVED) goes by the room's
+  clearTimeout(news._t); if (game.paused) news._t = setTimeout(clearSlip, Math.max(2.6, secs) * 1000);
+}
+const slip = new Slip();
+function clearSlip() { clearTimeout(news._t); slip.down(); $('news').classList.remove('show'); }
 function clearNote() { clearTimeout(note._t); $('note').classList.remove('show'); document.body.classList.remove('noting'); }
 function card(t, s = '', secs = 8) {
   // one event, one card: a bare warning raised in the same tick as a full report of it is dropped
@@ -444,7 +456,7 @@ function card(t, s = '', secs = 8) {
   requestAnimationFrame(() => el.classList.remove('new'));
   setTimeout(() => { el.classList.add('old'); setTimeout(() => el.remove(), 700); }, secs * 1000);
 }
-function clearNews() { clearNote(); $('cards').replaceChildren(); }
+function clearNews() { clearNote(); clearSlip(); $('cards').replaceChildren(); }
 const clock = () => { const m = 5 * 60 + 40 + Math.floor(game.time / 4); return String(Math.floor(m / 60) % 24).padStart(2, '0') + String(m % 60).padStart(2, '0'); };
 function drawLog() {
   const info = game.mode === 'title' ? 'Stand to.' : `Wave ${game.wave}   ·   ${game.kills} destroyed   ·   best streak ${game.best}`;
@@ -488,8 +500,9 @@ function startWave(n) {
 const drillSeen = () => { try { return localStorage.getItem('so.drill') === '1'; } catch (e) { return false; } };
 const markDrillSeen = () => { try { localStorage.setItem('so.drill', '1'); } catch (e) { /* storage may be unavailable */ } };
 // the start menu: two buttons on the title card; the one to try first is marked
+const tryFirst = () => firstPick({ drilled: drillSeen(), campaigned: game.mode === 'over' && game.kind === 'campaign' });
 function sheetForDrill() {
-  const seen = drillSeen();
+  const seen = tryFirst() === 'campaign';
   $('m-drill').classList.toggle('pick', !seen); $('m-camp').classList.toggle('pick', seen); $('m-game').classList.remove('pick');
   $('go-note').textContent = (seen ? '' : 'New to morse? Start with the drill.  ') + (TOUCH ? '' : 'SPACE starts the one marked in red.');
   document.querySelectorAll('#levels button').forEach((b) => b.classList.toggle('on', b.dataset.l === game.level));
@@ -502,11 +515,18 @@ function begin(kind) {
   diag.log('begin', { kind, level: game.level });
   startGame(kind === 'drill', kind === 'campaign' ? 'campaign' : 'arcade');
 }
-function hqStruck() {
+function hqStruck() { // (the campaign's: the pieces at Port Halden must stay in sight)
   game.streak = 0; game.hit = 1;
-  fx.explosion(HQ_POS.clone().add(V3(rand(-0.3, 0.3), 0, rand(-0.3, 0.3))), 1.5); sound.boom(1.3); sound.alarm(); fx.shake = 0.3;
+  fx.blast(HQ_POS.clone().add(V3(rand(-0.3, 0.3), 0, rand(-0.3, 0.3))), 1.5); sound.boom(1.3); sound.alarm(); fx.shake = 0.3;
   fx.decal(HQ_POS.clone().add(V3(rand(-0.5, 0.5), 0, rand(-0.5, 0.5))), 'ground', 1.4);
   hud();
+}
+// result: 'win' or 'lose' for the end of a campaign; none for any other sheet
+// port: Port Halden itself fell
+function dressSheet(result, port = false) {
+  $('sheet').classList.toggle('port', port);
+  $('sheet').classList.toggle('won', result === 'win'); $('sheet').classList.toggle('fell', result === 'lose');
+  if (result) camp.paintCard($('sheet-pieces'), result);
 }
 function endCampaign(result, c) {
   diag.log('campaign-end', { result, t: Math.round(c.t), level: game.level, stats: c.stats, towns: heldTowns(c), gates: gatesSecured(c) });
@@ -515,11 +535,13 @@ function endCampaign(result, c) {
   else if (result === 'win') { sound.bell(); after(0.5, () => sound.bell()); }
   const mins = `${Math.floor(c.t / 60)} min ${String(Math.round(c.t % 60)).padStart(2, '0')} sec`;
   after(result === 'lose' ? 2.4 : 1.6, () => {
-    const night = c.reason === 'nightfall';
+    clearNews(); // the last report must not lie across the card
+    const night = c.reason === 'nightfall', fall = fallLine(c);
+    dressSheet(result, !!fall);
     $('sheet-stamp').textContent = night ? 'NIGHTFALL' : result === 'win' ? 'VICTORY' : 'MOST SECRET';
     $('sheet-title').textContent = result === 'win' ? (night ? 'GROUND HELD' : 'THE LINE HOLDS') : (night ? 'OFFENSIVE FAILED' : 'PORT HALDEN LOST');
     $('sheet-sub').innerHTML = `The Halden Campaign &nbsp;·&nbsp; ${LEVELS[game.level].name} &nbsp;·&nbsp; ${mins}`;
-    $('sheet-wire').innerHTML = `Gateways held ${gatesSecured(c)} of 4 &nbsp; places held ${heldTowns(c)} of ${NODES_N} stop<br>${c.stats.captures} towns taken &nbsp; ${c.stats.lost} of our units lost stop<br>${c.stats.destroyed} enemy destroyed &nbsp; ${c.stats.shots} rounds fired stop`;
+    $('sheet-wire').innerHTML = `${fall ? `${fall} stop<br>` : ''}Gateways held ${gatesSecured(c)} of 4 &nbsp; places held ${heldTowns(c)} of ${NODES_N} stop<br>${c.stats.captures} towns taken &nbsp; ${c.stats.lost} of our units lost stop<br>${c.stats.destroyed} enemy destroyed &nbsp; ${c.stats.shots} rounds fired stop${night ? `<br>${nightLine(result)} stop` : ''}`;
     $('sheet-list').style.display = 'none';
     sheetForDrill();
     $('sheet').classList.remove('off'); $('veil').classList.remove('off');
@@ -576,6 +598,7 @@ function finishDrill(skipped) {
 }
 function startGame(withDrill, kind = 'arcade') {
   if (camp) camp.stop();
+  dressSheet();
   game.kind = kind;
   game.enemies.forEach((e) => e.dispose()); game.enemies = [];
   fx.clearDecals();
@@ -592,6 +615,7 @@ function gameOver() {
   game.mode = 'over';
   for (let i = 0; i < 6; i++) after(i * 0.28, () => { fx.explosion(HQ_POS.clone().add(V3(rand(-0.7, 0.7), 0, rand(-0.6, 0.6))), rand(1, 1.7)); sound.boom(1.2); });
   after(2.4, () => {
+    dressSheet();
     $('sheet-stamp').textContent = 'MOST SECRET';
     $('sheet-title').textContent = 'PORT HALDEN LOST';
     $('sheet-sub').innerHTML = `Signals closed down at ${clock()} hrs`;
@@ -613,15 +637,17 @@ function muzzleWorld(unit) {
   t.rotation.y = unit.userData.yaw; unit.updateMatrixWorld(true);
   return t.localToWorld(unit.userData.muzzle.clone());
 }
+// e.muzzle: where the shell leaves from, if not from the model gun (the campaign's battery is a painted flat)
 function fire(e, onHit) {
   const tgt = () => e.model.position.clone().setY(e.model.position.y + 0.12);
   const entry = { time: clock(), to: TO[e.branch], word: e.word, result: '. . .', ok: true };
   game.log.push(entry); drawLog();
-  const hit = () => { entry.result = 'HIT'; drawLog(); (onHit || kill)(e); };
+  // the campaign's barrage says for itself what it hit
+  const hit = () => { entry.result = onHit ? onHit(e) : 'HIT'; drawLog(); if (!onHit) kill(e); };
   if (e.branch === 'ground') {
     aim(own.ground, tgt());
     after(0.12, () => {
-      const m = muzzleWorld(own.ground), d = tgt().sub(m), dist = d.length();
+      const m = e.muzzle ? e.muzzle() : muzzleWorld(own.ground), d = tgt().sub(m), dist = d.length();
       fx.muzzle(m, d.normalize().setY(0.4), 1.1); sound.gun();
       own.ground.userData.recoil = 1;
       fx.projectile({ from: m, target: tgt, duration: THREE.MathUtils.clamp(dist / 8, 0.55, 1.15), arc: 1.0 + dist * 0.16, kind: 'shell', onHit: hit });
@@ -692,7 +718,7 @@ function handle(evs) {
       e.locked = false; e.state = 'doomed'; game.tape.push({ end: true });
       game.streak++; game.best = Math.max(game.best, game.streak); game.sent++;
       game.score += Math.round(25 * e.word.length * (1 + Math.min(game.streak, 20) * 0.1));
-      sound.bell(); if (game.kind === 'campaign') camp.fireAt(e); else fire(e);
+      sound.bell(); fire(e);
       if (e.drill && game.drill) {
         const d = game.drill, st = d.step;
         coach(st && st.kind === 'drop' ? TIPS.dropKilled : undefined);
@@ -760,7 +786,7 @@ function dropTarget() {
     });
   }
 }
-function toggleMute() { sound.init(); sound.setMuted(!sound.muted); banner(sound.muted ? 'SOUND OFF' : 'SOUND ON', '', 0.9); }
+function toggleMute() { sound.init(); sound.setMuted(!sound.muted); (camp.active() ? camp.say : banner)(sound.muted ? 'SOUND OFF' : 'SOUND ON', '', 0.9); }
 function togglePause(force) {
   if (game.mode !== 'playing') return;
   const want = force === undefined ? !game.paused : force;
@@ -783,6 +809,7 @@ function toMenu() {
   game.drill = null; coach();
   signaller.cancel(); signaller.setTargets([]);
   Object.assign(game, { mode: 'title', kind: 'arcade', paused: false, canRestart: false, timers: [], tape: [], hp: 5, wave: 0, score: 0, streak: 0 });
+  dressSheet();
   for (const [id, html] of Object.entries(TITLE_SHEET)) $(id).innerHTML = html;
   $('sheet-list').style.display = '';
   sheetForDrill();
@@ -795,8 +822,7 @@ $('coach-skip').addEventListener('click', () => { if (camp && camp.skipBrief()) 
 $('m-drill').addEventListener('click', () => begin('drill'));
 $('m-game').addEventListener('click', () => begin('arcade'));
 $('m-camp').addEventListener('click', () => begin('campaign'));
-try { game.level = localStorage.getItem('so.level') || 'regular'; } catch (e) { game.level = 'regular'; }
-if (!LEVELS[game.level]) game.level = 'regular';
+try { game.level = levelFrom(localStorage.getItem('so.level')); } catch (e) { game.level = levelFrom(null); }
 document.querySelectorAll('#levels button').forEach((b) => b.addEventListener('click', () => { game.level = b.dataset.l; try { localStorage.setItem('so.level', game.level); } catch (e) { /* no storage */ } sheetForDrill(); }));
 sheetForDrill();
 function saveLog() {
@@ -827,7 +853,7 @@ $('b-mute').addEventListener('click', toggleMute);
 window.__G = { pause: () => togglePause(true), audio: { sleep: () => sound.sleep(), wake: () => sound.wake() } };
 window.addEventListener('keydown', (ev) => {
   const menu = game.mode === 'title' || (game.mode === 'over' && game.canRestart);
-  if (menu && !ev.repeat && (ev.code === 'Space' || ev.code === 'Enter')) { ev.preventDefault(); begin(drillSeen() ? 'campaign' : 'drill'); game.swallow = true; keyer.down(performance.now()); return; }
+  if (menu && !ev.repeat && (ev.code === 'Space' || ev.code === 'Enter')) { ev.preventDefault(); begin(tryFirst()); game.swallow = true; keyer.down(performance.now()); return; }
   if (menu && ev.code === 'KeyD') { begin('drill'); return; }
   if (menu && ev.code === 'KeyA') { begin('arcade'); return; }
   if (menu && ev.code === 'KeyC') { begin('campaign'); return; }
@@ -862,6 +888,7 @@ const tmp = V3();
 function update(dt) {
   const now = performance.now();
   game.time += dt;
+  if (slip.due(game.time)) clearSlip();
   for (let i = game.timers.length - 1; i >= 0; i--) { const t = game.timers[i]; t.t -= dt; if (t.t <= 0) { game.timers.splice(i, 1); t.fn(); } }
 
   if (game.mode === 'playing') {
@@ -1043,7 +1070,7 @@ function frame(now) {
     if (now > w.until) { probe.win = null; diag.log('flash', { n: w.n, base: w.base, delta: w.base ? flashDelta(w.base, w.frames) : null, frames: w.frames.length, lamp: +w.lamp.toFixed(2), fxLight: +w.fx.toFixed(2), hit: +w.hit.toFixed(2) }); }
   } else if (!keyer.isDown && now - probe.idleAt > 400) { probe.idle = sampleFrame(); probe.idleAt = now; }
 }
-camp = createCampaignView({ camera, center: CAM_TARGET.x, dropTarget, scene, TX, MD, MORSE, fx, sound, uv2w, ctex, Enemy, game, signaller, banner, TOUCH, diag, kill, fire, after, clock, drawLog, hqStruck, endCampaign, HQ_POS, own });
+camp = createCampaignView({ mapMat, camera, center: CAM_TARGET.x, dropTarget, scene, TX, MD, MORSE, fx, sound, uv2w, ctex, game, signaller, banner, TOUCH, diag, fire, after, clock, drawLog, hqStruck, endCampaign, HQ_POS, own });
 hud(); drawLog(); drawTape();
 requestAnimationFrame(frame);
 
@@ -1057,7 +1084,7 @@ window.__game = {
     const px = (u, v) => { const q = uv2w([u, v], 0.02).project(camera); return [(q.x * 0.5 + 0.5) * innerWidth, (0.5 - q.y * 0.5) * innerHeight]; };
     const quad = [px(0, 0), px(1, 0), px(1, 1), px(0, 1)];
     const inQuad = ([x, y]) => quad.every((a, i) => { const b = quad[(i + 1) % 4]; return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0; });
-    const els = [...document.querySelectorAll('#banner, #hint, #note, #coach, #cards .cue')].filter((el) => { const st = getComputedStyle(el); return st.visibility !== 'hidden' && st.display !== 'none' && (el.classList.contains('show') || el.classList.contains('cue') || (el.id === 'hint' && +el.style.opacity > 0)); });
+    const els = [...document.querySelectorAll('#banner, #hint, #note, #news, #coach, #cards .cue')].filter((el) => { const st = getComputedStyle(el); return st.visibility !== 'hidden' && st.display !== 'none' && (el.classList.contains('show') || el.classList.contains('cue') || (el.id === 'hint' && +el.style.opacity > 0)); });
     return els.filter((el) => {
       const r = el.getBoundingClientRect();
       const pts = []; for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) pts.push([r.left + (r.width * i) / 4, r.top + (r.height * j) / 4]);

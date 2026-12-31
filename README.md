@@ -23,7 +23,10 @@ There are three ways in from the title card:
 - **Signals drill** teaches the key to someone who has never used morse.
 - **Arcade** is the short game: copy the tag on each enemy and the matching guns fire. Hold the port.
 - **Campaign** is the long game: request troops on the order form, send them along the road map, shoot from
-  the battle map, and take the four gateways. Every order is still keyed in morse.
+  the battle map, and take the four gateways. Every order is still keyed in morse. Both sides field the same
+  five kinds of unit, painted tin flats on the map: infantry, tanks, A.A. guns, bombers and boats. Each is
+  strong against some and weak against others, and the order form shows which. The port's battery can fire
+  one barrage at a time. There are four levels: Recruit, Reserve, Regular and Veteran.
 
 ## What is in here
 

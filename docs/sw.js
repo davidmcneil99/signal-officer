@@ -1,7 +1,7 @@
 // Signal Officer: keeps a copy of the game on the device, so that after the first visit it opens at once and
 // without a connection. This file is written by web/build_site.py; VERSION changes whenever any file does, and
 // a new version replaces the stored copy the next time the page is opened online.
-const VERSION = '3d3143bf0a34';
+const VERSION = 'c3a584b76835';
 const CACHE = 'signal-officer-' + VERSION;
 const FILES = [
  "./",
@@ -28,9 +28,14 @@ const FILES = [
  "lib/addons/shaders/OutputShader.js",
  "src/audio.js",
  "src/campaign.js",
+ "src/campaignBoard.js",
+ "src/campaignFight.js",
+ "src/campaignReports.js",
  "src/campaignView.js",
+ "src/compat.js",
  "src/diag.js",
  "src/drill.js",
+ "src/flats.js",
  "src/fx.js",
  "src/geo.js",
  "src/main.js",

@@ -34,3 +34,7 @@ export class Drill {
   get place() { return `${Math.min(this.index + 1, this.steps.length)} of ${this.steps.length}`; }
   next() { this.index += 1; return this.step; }
 }
+
+// Which button of the menu is marked as the one to try first. campaigned: a campaign has just been played to its end, so
+// this player knows the key, whether they ever took the drill or not.
+export const firstPick = ({ drilled, campaigned = false }) => (drilled || campaigned ? 'campaign' : 'drill');

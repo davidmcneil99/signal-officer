@@ -1,11 +1,14 @@
 // Procedural canvases: everything you see printed, inked or grained is drawn here.
-import { ASPECT, heightAt, fbm, smoothPath, ROUTES, RIVERS, TOWNS, HQ, FRIENDLY } from './geo.js';
+import { MAP_W, ASPECT, heightAt, fbm, smoothPath, ROUTES, RIVERS, TOWNS, HQ, FRIENDLY } from './geo.js';
 import { MORSE } from './morse.js';
+import { fillIn } from './compat.js';
+
+fillIn(CanvasRenderingContext2D.prototype);
 
 export const SERIF = 'Georgia, "Times New Roman", serif';
 export const TYPE = '"Courier New", Courier, monospace';
 export const INK = '#1d1812';
-export const BRANCH_COLOR = { ground: '#586430', sea: '#274766', air: '#8a4a1c', own: '#1f4488' };
+export const BRANCH_COLOR = { ground: '#586430', sea: '#274766', air: '#8a4a1c', own: '#1f4488', foe: '#a8261d' };
 
 export function rng(seed) {
   let a = seed >>> 0;
@@ -54,9 +57,27 @@ function spaced(g, text, x, y, spacing) {
 }
 
 // ---------------------------------------------------------------- operations map
+// The campaign covers some of this map's lettering (names its pieces would stand on, units it has not got). So before any
+// lettering is drawn a scrap of the map is kept for each of these, and what is drawn later goes on the scraps too: c.under,
+// [{ x, y, c }] for paintCampaignNames(). The map itself is the same, to the pixel, as if none were kept.
+function scraps(c, main) {
+  const kept = [], STYLE = ['fillStyle', 'strokeStyle', 'lineWidth', 'font', 'textAlign', 'textBaseline', 'lineCap', 'lineJoin'];
+  const both = new Proxy(main, {
+    get(_, k) { const v = main[k]; return typeof v !== 'function' ? v : (...a) => { for (const s of kept) s.g[k](...a); return main[k](...a); }; },
+    set(_, k, v) { main[k] = v; for (const s of kept) s.g[k] = v; return true; },
+  });
+  const keep = (x, y, w, h) => {
+    x = Math.max(0, Math.round(x)); y = Math.max(0, Math.round(y));
+    const q = canvas(Math.round(w), Math.round(h)), g = q.getContext('2d');
+    g.drawImage(c, x, y, q.width, q.height, 0, 0, q.width, q.height); g.translate(-x, -y);
+    for (const k of STYLE) g[k] = main[k];
+    kept.push({ x, y, c: q, g });
+  };
+  return { kept, both, keep };
+}
 export function paintMap() {
   const W = 3000, H = 1710;
-  const c = canvas(W, H), g = c.getContext('2d');
+  const c = canvas(W, H), main = c.getContext('2d'), scrap = scraps(c, main); let g = main;
   const r = rng(1914);
   const GW = 750, GH = 428;
   const e = new Float32Array(GW * GH);
@@ -205,13 +226,21 @@ export function paintMap() {
   g.stroke();
 
   // towns
+  {
+    const wide = (t, size, style) => { main.font = `${style} ${size}px ${SERIF}`; return main.measureText(t).width; }, line = (x, y, w, size) => scrap.keep(x - 22, y - size * 0.75 - 6, w + 44, size * 1.5 + 12), [hx, hy] = P(HQ);
+    for (const t of TOWNS) if (t.size) { const [x, y] = P(t.at), size = 33 + t.size * 7; line(x + 24 + t.size * 9, y - 26 - t.size * 4, wide(t.name, size, 'italic 600'), size); }
+    line(hx - 260, hy + 92, 440, 56); line(hx - 180, hy + 138, 280, 30); line(0.172 * W, 0.385 * H, wide('Xander I.', 32, 'italic 600'), 32);
+    for (const at of [FRIENDLY.air, FRIENDLY.sea]) { const [x, y] = P(at); scrap.keep(x - 95, y - 78, 190, 192); }
+  }
+  g = scrap.both;
   const label = (text, x, y, size, opts = {}) => {
     g.font = `${opts.style || 'italic'} ${opts.weight || 600} ${size}px ${SERIF}`;
     g.textAlign = opts.align || 'left'; g.textBaseline = 'middle';
     g.lineWidth = 10; g.strokeStyle = 'rgba(228,214,176,0.78)';
-    g.strokeText(text, x, y);
+    const on = opts.cover ? main : g; // what the campaign letters for itself goes on the map only, not on the scraps
+    on.strokeText(text, x, y);
     g.fillStyle = opts.color || '#2a2018';
-    g.fillText(text, x, y);
+    on.fillText(text, x, y);
   };
   TOWNS.forEach((t) => {
     const [x, y] = P(t.at);
@@ -222,7 +251,7 @@ export function paintMap() {
       g.save(); g.translate(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8); g.rotate(r() * 0.8);
       g.fillRect(-w / 2, -hh / 2, w, hh); g.restore();
     }
-    label(t.name, x + 24 + t.size * 9, y - 26 - t.size * 4, 33 + t.size * 7);
+    label(t.name, x + 24 + t.size * 9, y - 26 - t.size * 4, 33 + t.size * 7, { cover: t.size > 0 });
   });
 
   // front lines
@@ -257,15 +286,16 @@ export function paintMap() {
       const a = r() * 7, d = Math.sqrt(r()) * 28;
       g.fillRect(x + Math.cos(a) * d - 3, y + Math.sin(a) * d - 3, 4 + r() * 5, 4 + r() * 4);
     }
-    label('PORT HALDEN', x - 40, y + 92, 56, { weight: 700, style: 'normal', align: 'center' });
-    label('H.Q. 4th ARMY', x - 40, y + 138, 30, { color: '#22468a', weight: 700, align: 'center' });
+    label('PORT HALDEN', x - 40, y + 92, 56, { cover: true, weight: 700, style: 'normal', align: 'center' });
+    label('H.Q. 4th ARMY', x - 40, y + 138, 30, { cover: true, color: '#22468a', weight: 700, align: 'center' });
   }
   const unitBox = ([u, v], kind, text) => {
     const [x, y] = P([u, v]);
+    if (kind !== 'g') g = main; // the campaign has the battery, but neither of the others
     g.strokeStyle = 'rgba(34,70,138,0.85)'; g.lineWidth = 2;
     g.setLineDash([10, 8]); g.beginPath(); g.arc(x, y, 62, 0, 7); g.stroke(); g.setLineDash([]);
     g.font = `700 25px ${SERIF}`; g.textAlign = 'center'; g.fillStyle = '#22468a';
-    g.fillText(text, x, y + 92);
+    g.fillText(text, x, y + 92); g = scrap.both;
   };
   unitBox(FRIENDLY.ground, 'g', '12 Fd. Bty.');
   unitBox(FRIENDLY.air, 'a', '3 A.A. Bty.');
@@ -304,7 +334,7 @@ export function paintMap() {
   g.font = `italic 600 76px ${SERIF}`; g.fillStyle = 'rgba(36,76,100,0.6)'; g.textBaseline = 'middle';
   spaced(g, 'GREY   CHANNEL', 0, 0, 34);
   g.restore();
-  label('Xander I.', 0.172 * W, 0.385 * H, 32, { color: '#2a2018' });
+  label('Xander I.', 0.172 * W, 0.385 * H, 32, { cover: true, color: '#2a2018' });
   label('Halden Roads', 0.27 * W, 0.90 * H, 34, { color: 'rgba(50,92,116,0.85)', align: 'center' });
 
   // compass rose
@@ -427,8 +457,10 @@ export function paintMap() {
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
   };
   edge(0, 0, 110, 0); edge(W, 0, W - 110, 0); edge(0, 0, 0, 100); edge(0, H, 0, H - 100);
+  g = main;
   grain(g, W, H, r, 26000, 0.09);
   fibres(g, W, H, r, 2600, 0.1);
+  c.under = scrap.kept;
   return c;
 }
 
@@ -571,6 +603,9 @@ const ICONS = {
 };
 
 // A manila tag carried by each enemy: morse on top, English revealed underneath.
+// a chip: the small slips of the campaign, just the marks
+const CHIP = { band: 16, pad: 12, tall: 70, mark: 19 };
+export const chipSize = (letter) => ({ w: Math.ceil(CHIP.band + CHIP.pad * 2 + Math.max(44, codeWidth(MORSE[letter], CHIP.mark))), h: CHIP.tall });
 export class TagPainter {
   constructor(word, branch, opts = {}) {
     this.word = word.toUpperCase();
@@ -580,11 +615,11 @@ export class TagPainter {
     if (this.chip) this.caption = '';
     this.oy = this.caption ? 24 : 0; // room for a caption line above the marks
     this.codes = [...this.word].map((ch) => MORSE[ch]);
-    this.D = 19; this.gap = 46; this.band = this.chip ? 16 : 62; this.pad = this.chip ? 18 : 26;
+    this.D = 19; this.gap = 46; this.band = this.chip ? CHIP.band : 62; this.pad = this.chip ? CHIP.pad : 26;
     this.cells = this.codes.map((cd) => Math.max(44, codeWidth(cd, this.D)));
     this.W = Math.ceil(this.band + this.pad * 2 + this.cells.reduce((a, b) => a + b, 0) + this.gap * (this.cells.length - 1));
     if (this.caption) { const m = canvas(4, 4).getContext('2d'); m.font = `700 19px ${SERIF}`; this.W = Math.max(this.W, Math.ceil(this.band + 30 + m.measureText(this.caption).width + this.caption.length * 1.2)); }
-    this.H = (this.chip ? 70 : 124) + this.oy;
+    this.H = (this.chip ? CHIP.tall : 124) + this.oy;
     this.canvas = canvas(this.W, this.H);
     this.r = rng(this.word.charCodeAt(0) * 31 + this.word.length);
     this.base = canvas(this.W, this.H);
@@ -658,6 +693,41 @@ export class TagPainter {
       this.#shape(g, 3); g.strokeStyle = '#b3211a'; g.lineWidth = 5; g.stroke();
     }
   }
+}
+
+// The names of the campaign's towns, for either of its maps, where the pieces leave them to be read. at(n): the middle of a
+// name, on the table. k: dots of the sheet to a table unit. isle: the line under
+// the island's. A gateway has a striped frontier post at each end of its name.
+function townNames(g, nodes, gates, at, k, W, H, cz, isle) {
+  const post = (x, y) => {
+    const w = 0.09 * k, h = 0.42 * k;
+    g.fillStyle = 'rgba(30,20,12,0.35)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + h * 0.7, y - h * 0.28); g.lineTo(x + h * 0.7 + w, y - h * 0.22); g.lineTo(x + w, y); g.fill();
+    g.fillStyle = '#f1e6c8'; g.fillRect(x - w / 2, y - h, w, h); g.fillStyle = '#b3261c'; for (let i = 0; i < 3; i++) g.fillRect(x - w / 2, y - h + (i * h) / 3, w, h / 6);
+    g.strokeStyle = '#2a1c12'; g.lineWidth = 0.018 * k; g.strokeRect(x - w / 2, y - h, w, h);
+  };
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  const word = (t, x, y, color) => { g.lineWidth = 0.09 * k; g.strokeStyle = 'rgba(234,223,192,0.88)'; g.strokeText(t, x, y); g.fillStyle = color; g.fillText(t, x, y); };
+  for (const n of nodes) {
+    const [tx, tz] = at(n), x = tx * k + W / 2, y = (tz - cz) * k + H / 2, line = gates[n.id] ? ['gateway', '#a8261d'] : n.hq ? null : n.port ? [n.island ? isle : 'port', '#1f4488'] : null;
+    g.font = `700 ${(n.hq ? 0.44 : 0.38) * k}px ${SERIF}`; word(n.name, x, y, '#231a12');
+    const half = g.measureText(n.name).width / 2;
+    if (gates[n.id]) { post(x - half - 0.13 * k, y + 0.17 * k); post(x + half + 0.13 * k, y + 0.17 * k); }
+    if (line) { g.font = `italic 700 ${0.24 * k}px ${SERIF}`; word(line[0], x, y + 0.32 * k, line[1]); }
+  }
+}
+// Laid over the battle map in the campaign: scraps of the bare map over the lettering it replaces, then its own.
+export function paintCampaignNames(map, nodes, gates, at, cz) {
+  const W = 2400, H = 1368, K = W / map.width, c = canvas(W, H), g = c.getContext('2d'), r = rng(77);
+  for (const s of map.under) {
+    const w = s.c.width, h = s.c.height, q = canvas(w, h), p = q.getContext('2d');
+    p.drawImage(s.c, 0, 0); grain(p, w, h, r, Math.round((26000 * w * h) / (map.width * map.height)), 0.09);
+    // its edges fade into the map
+    p.globalCompositeOperation = 'destination-out';
+    for (const [x0, y0, x1, y1] of [[0, 0, 12, 0], [w, 0, w - 12, 0], [0, 0, 0, 12], [0, h, 0, h - 12]]) { const f = p.createLinearGradient(x0, y0, x1, y1); f.addColorStop(0, 'rgba(0,0,0,1)'); f.addColorStop(1, 'rgba(0,0,0,0)'); p.fillStyle = f; p.fillRect(0, 0, w, h); }
+    g.drawImage(q, s.x * K, s.y * K, w * K, h * K);
+  }
+  townNames(g, nodes, gates, at, W / MAP_W, W, H, cz, 'island');
+  return c;
 }
 
 // The paper tape beside the key. entries: '.', '-', {letter}, {err:true}
@@ -736,20 +806,7 @@ export function paintWatchFace() {
   return c;
 }
 
-// A staff officer's counter for one of our units, seen from above: blue wood with the unit's sign in white.
-export function paintCounter(type) {
-  const W = 192, H = 128, c = canvas(W, H), g = c.getContext('2d'), r = rng(type.charCodeAt(0));
-  g.fillStyle = '#23498a'; g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 260; i++) { g.strokeStyle = `rgba(${r() < 0.5 ? '255,255,255' : '0,0,0'},${0.03 + r() * 0.06})`; g.lineWidth = 1; const y = r() * H; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y + (r() - 0.5) * 6); g.stroke(); }
-  g.strokeStyle = '#efe7d0'; g.fillStyle = '#efe7d0'; g.lineWidth = 7; g.lineJoin = 'round';
-  g.strokeRect(34, 26, W - 68, H - 52);
-  if (type === 'INF') { g.beginPath(); g.moveTo(34, 26); g.lineTo(W - 34, H - 26); g.moveTo(W - 34, 26); g.lineTo(34, H - 26); g.stroke(); }
-  else if (type === 'TNK') { g.beginPath(); g.ellipse(W / 2, H / 2, 40, 18, 0, 0, 7); g.stroke(); }
-  else if (type === 'BOAT') { g.beginPath(); g.moveTo(52, 58); g.lineTo(W - 52, 58); g.lineTo(W - 68, 88); g.lineTo(68, 88); g.closePath(); g.fill(); g.fillRect(W / 2 - 4, 34, 8, 26); g.beginPath(); g.moveTo(W / 2 + 4, 36); g.lineTo(W / 2 + 30, 54); g.lineTo(W / 2 + 4, 54); g.fill(); }
-  else { g.beginPath(); g.arc(W / 2, H - 26, 30, Math.PI, 0); g.stroke(); g.beginPath(); g.moveTo(W / 2, H - 34); g.lineTo(W / 2, 38); g.stroke(); g.beginPath(); g.moveTo(W / 2 - 11, 50); g.lineTo(W / 2, 34); g.lineTo(W / 2 + 11, 50); g.fill(); }
-  g.strokeStyle = 'rgba(10,24,60,0.6)'; g.lineWidth = 5; g.strokeRect(2.5, 2.5, W - 5, H - 5);
-  return c;
-}
+// ---------------------------------------------------------------- campaign sheets and markers (the pieces are in flats.js)
 // A small round strength marker: red for the enemy, blue for ours.
 export function paintBadge(text, color = '#a8261d') {
   const S = 96, c = canvas(S, S), g = c.getContext('2d');
@@ -790,7 +847,8 @@ export function paintMoveMask(c, from, to, lines, others = []) {
   }
   g.setLineDash([]);
 }
-export function paintRoadMap(nodes, edges, gates, seaEdges = [], villages = []) {
+// at(n): where the name of a town goes, on the table; cz: the middle of the table's map.
+export function paintRoadMap(nodes, edges, gates, seaEdges = [], villages = [], at, cz) {
   const W = 2000, H = 1140, c = canvas(W, H), g = c.getContext('2d'), r = rng(1917);
   paper(g, W, H, r, '#eadfc0');
   const P = ([u, v]) => [u * W, v * H];
@@ -824,11 +882,8 @@ export function paintRoadMap(nodes, edges, gates, seaEdges = [], villages = []) 
     for (let i = 0; i < 7; i++) { const a = r() * Math.PI, ox = (r() - 0.5) * R, oy = (r() - 0.5) * R; g.beginPath(); g.moveTo(x + ox - Math.cos(a) * R * 2, y + oy - Math.sin(a) * R * 2); g.lineTo(x + ox + Math.cos(a) * R * 2, y + oy + Math.sin(a) * R * 2); g.stroke(); }
     g.restore();
     g.strokeStyle = '#2a2018'; g.lineWidth = 5; g.beginPath(); pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath(); g.stroke();
-    g.font = `700 ${n.hq ? 44 : 38}px ${SERIF}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.lineWidth = 9; g.strokeStyle = 'rgba(234,223,192,0.9)'; g.strokeText(n.name, x, y + R + 30); g.fillStyle = '#231a12'; g.fillText(n.name, x, y + R + 30);
-    if (gates[n.id]) { g.font = `italic 700 24px ${SERIF}`; g.fillStyle = '#a8261d'; g.fillText('gateway', x, y + R + 62); }
-    if (n.port) { g.font = `italic 700 24px ${SERIF}`; g.fillStyle = '#1f4488'; g.fillText(n.island ? 'island · enemy ships sail from here' : 'port', x, y + R + 62); }
   }
+  townNames(g, nodes, gates, at, W / MAP_W, W, H, cz, 'island · enemy ships sail from here');
   // villages: a dot and a name for bearings; they are not places to take
   for (const v of villages) {
     const [x, y] = P(v.uv);
@@ -845,37 +900,47 @@ export function paintRoadMap(nodes, edges, gates, seaEdges = [], villages = []) 
   return c;
 }
 
-// The requisition form on the clipboard. rows: [{name, cost, have, can}], supply: number
-export function paintForm(c, rows, supply, foot = '') {
-  const g = c.getContext('2d'), W = c.width, H = c.height;
+// The requisition form on the clipboard. rows: [{ type, name, code, note, beats, fears, cost, have, can }], foot: lines.
+const FORM_TOP = 262, FORM_FOOT = 168;
+export const formRow = (i, n) => FORM_TOP + ((i + 0.5) * (1180 - FORM_TOP - FORM_FOOT)) / n; // the middle of a row
+// pic(type, side): the picture of an arm, as a canvas.
+export function paintForm(c, { rows, supply, foot, warn, alarm, pic }) {
+  const g = c.getContext('2d'), W = c.width, H = c.height, end = H - FORM_FOOT, tall = (end - FORM_TOP) / rows.length;
+  const COL = [36, 516, 696, 804, 900, 996, W - 36]; // arm | beats | fears | cost | held | order
   if (!c._base) {
     c._base = canvas(W, H); const b = c._base.getContext('2d'); paper(b, W, H, rng(1098), '#ece2c6');
     b.fillStyle = INK; b.textAlign = 'center'; b.textBaseline = 'middle';
-    b.font = `700 46px ${SERIF}`; spaced(b, 'INDENT FOR REINFORCEMENTS', W / 2, 150, 4);
-    b.font = `italic 24px ${SERIF}`; b.fillText('Army Form G. 1098   ·   Key the order to send it.   Units arrive at Port Halden.', W / 2, 200);
-    b.strokeStyle = INK; b.lineWidth = 3; b.strokeRect(40, 250, W - 80, H - 330);
-    b.lineWidth = 2; b.beginPath(); b.moveTo(40, 310); b.lineTo(W - 40, 310); b.stroke();
-    b.font = `700 22px ${SERIF}`; b.textAlign = 'left';
-    b.fillText('ARM', 64, 281); b.fillText('COST', 300, 281); b.fillText('HELD', 392, 281); b.fillText('ORDER', 500, 281);
-    for (const x of [286, 378, 480]) { b.beginPath(); b.moveTo(x, 250); b.lineTo(x, H - 80); b.stroke(); }
-    for (let i = 1; i < rows.length; i++) { const y = 310 + i * ((H - 390) / rows.length); b.beginPath(); b.moveTo(40, y); b.lineTo(W - 40, y); b.stroke(); }
-    b.strokeStyle = 'rgba(168,30,26,0.6)'; b.fillStyle = 'rgba(168,30,26,0.6)'; b.lineWidth = 4; b.save(); b.translate(W - 150, 214); b.scale(0.7, 0.7); b.rotate(0.08); b.strokeRect(-110, -30, 220, 60); b.font = '900 30px "Arial Black", Impact, sans-serif'; b.textAlign = 'center'; b.fillText('PRIORITY', 0, 2); b.restore();
+    b.font = `700 58px ${SERIF}`; spaced(b, 'INDENT FOR REINFORCEMENTS', W / 2, 158, 6);
+    b.strokeStyle = INK; b.lineWidth = 3; b.strokeRect(COL[0], 204, W - 72, end - 204);
+    b.lineWidth = 2; b.beginPath(); b.moveTo(COL[0], FORM_TOP); b.lineTo(W - 36, FORM_TOP); b.stroke();
+    b.font = `700 37px ${SERIF}`; // (the narrow columns squeeze theirs a little)
+    ['ARM', 'BEATS', 'FEARS', 'COST', 'HELD', 'ORDER'].forEach((t, i) => b.fillText(t, (COL[i] + COL[i + 1]) / 2, 235, COL[i + 1] - COL[i] - 10));
+    for (const x of COL.slice(1, -1)) { b.beginPath(); b.moveTo(x, 204); b.lineTo(x, end); b.stroke(); }
+    b.fillStyle = 'rgba(52,96,52,0.1)'; b.fillRect(COL[1], FORM_TOP, COL[2] - COL[1], end - FORM_TOP);
+    b.fillStyle = 'rgba(168,30,26,0.1)'; b.fillRect(COL[2], FORM_TOP, COL[3] - COL[2], end - FORM_TOP);
+    for (let i = 1; i < rows.length; i++) { const y = FORM_TOP + i * tall; b.beginPath(); b.moveTo(COL[0], y); b.lineTo(W - 36, y); b.stroke(); }
+    rows.forEach((row, i) => {
+      const y = formRow(i, rows.length), small = 104, put = (list, a, z) => list.forEach((t, k) => b.drawImage(pic(t, 'foe'), (a + z) / 2 + (k - (list.length - 1) / 2) * 88 - small / 2, y - small / 2, small, small));
+      b.drawImage(pic(row.type, 'own'), 44, y - 71, 142, 142);
+      put(row.beats, COL[1], COL[2]); put(row.fears, COL[2], COL[3]);
+    });
   }
   g.drawImage(c._base, 0, 0);
   g.textBaseline = 'middle'; g.textAlign = 'left';
-  g.font = `700 30px ${SERIF}`; g.fillStyle = INK; g.fillText('SUPPLY IN HAND', 60, 78);
-  g.font = `700 40px ${TYPE}`; g.fillStyle = '#1f4488'; g.fillText(String(supply), 322, 80);
+  g.font = `700 36px ${SERIF}`; g.fillStyle = INK; g.fillText('SUPPLY IN HAND', 60, 84); const after = 84 + g.measureText('SUPPLY IN HAND').width;
+  g.font = `700 48px ${TYPE}`; g.fillStyle = '#1f4488'; g.fillText(supply, after, 86);
   rows.forEach((row, i) => {
-    const y = 310 + (i + 0.5) * ((H - 390) / rows.length);
-    g.fillStyle = row.can ? INK : 'rgba(29,24,18,0.38)';
-    g.font = `700 34px ${SERIF}`; g.fillText(row.name.toUpperCase(), 62, y - 14);
-    g.font = `italic 22px ${SERIF}`; g.fillText(row.note, 62, y + 26);
-    g.font = `700 46px ${TYPE}`; g.textAlign = 'center'; g.fillText(String(row.cost), 332, y); g.fillText(String(row.have), 429, y); g.textAlign = 'left';
+    const y = formRow(i, rows.length);
+    g.fillStyle = row.can ? INK : 'rgba(29,24,18,0.7)'; // (its tag is greyed: the words are still there to be learnt from)
+    g.font = `700 46px ${SERIF}`; g.fillText(row.name.toUpperCase(), 190, y - 24);
+    g.font = `italic 41px ${SERIF}`; g.fillText(row.note, 190, y + 30);
+    g.font = `700 52px ${TYPE}`; g.textAlign = 'center';
+    g.fillText(String(row.cost), (COL[3] + COL[4]) / 2, y); g.fillText(String(row.have), (COL[4] + COL[5]) / 2, y); g.fillText(row.code, 1346, y); g.textAlign = 'left';
   });
-  // the foot of the form: the command limit, and the blockade while it lasts
-  const [limit, block] = foot.split('  BLOCKADED');
-  g.textAlign = 'center'; g.font = `italic 700 23px ${SERIF}`; g.fillStyle = INK; g.fillText(limit, W / 2, H - 54);
-  if (block) { g.fillStyle = '#a8261d'; g.fillText('BLOCKADED' + block, W / 2, H - 24); }
+  // the lines at the foot, all in the one size that lets the longest fit
+  const type = (size) => { g.font = `italic 700 ${size}px ${SERIF}`; }; type(42);
+  g.textAlign = 'center'; g.fillStyle = INK; type(42 * Math.min(1, (W - 80) / Math.max(...foot.concat(warn).map((t) => g.measureText(t).width))));
+  foot.concat(warn).forEach((t, i) => { if (t === warn && alarm) g.fillStyle = '#a8261d'; g.fillText(t, W / 2, end + 34 + i * 50); });
   g.textAlign = 'left';
 }
 

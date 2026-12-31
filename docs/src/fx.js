@@ -95,6 +95,19 @@ export class FX {
     this.shake = Math.max(this.shake, 0.11 * scale);
   }
 
+  // The campaign's shell or bomb: as bright, but over sooner. What smoke there is is thin and pale and goes off up the map,
+  // away from the player, so that the pieces it fell among can still be read.
+  blast(pos, scale = 1) {
+    const p = pos.clone(); p.y = Math.max(p.y, 0.1);
+    this.spawn({ pos: p, additive: true, life: 0.16, size0: 1.0 * scale, size1: 3.2 * scale, color0: 0xffffff, color1: 0xffa040, alpha: 1 });
+    this.ring(p, 0.2 * scale, 2.0 * scale, 0.3, 0xffe2b0, 0.5);
+    for (let i = 0; i < 9; i++) this.spawn({ pos: p.clone().add(new THREE.Vector3(rnd(0.25), rnd(0, 0.2), rnd(0.25)).multiplyScalar(scale)), additive: true, delay: i * 0.01, vel: new THREE.Vector3(rnd(1.5), rnd(0.6, 2.2), rnd(1.2) - 0.4).multiplyScalar(scale), life: rnd(0.22, 0.42), size0: 0.5 * scale, size1: 1.2 * scale, color0: 0xffd070, color1: 0xb82a08, alpha: 0.9, drag: 3 });
+    for (let i = 0; i < 6; i++) this.spawn({ pos: p.clone().add(new THREE.Vector3(rnd(0.3), 0.1, -0.2 * scale)), delay: 0.04 + i * 0.03, vel: new THREE.Vector3(rnd(0.5), rnd(0.5, 1.1), rnd(-2.2, -1.1)).multiplyScalar(scale), life: rnd(0.6, 1.05), size0: 0.3 * scale, size1: rnd(0.8, 1.3) * scale, color0: 0x7a6a56, color1: 0xb2aa9c, alpha: rnd(0.2, 0.32), drag: 1.3, fadeIn: 0.1 });
+    for (let i = 0; i < 12; i++) this.spawn({ pos: p, vel: new THREE.Vector3(rnd(3.2), rnd(1.6, 4.4), rnd(3.2)).multiplyScalar(scale), life: rnd(0.4, 0.8), size0: 0.11, size1: 0.04, color0: 0xffd070, color1: 0x7a2a10, additive: true, gravity: -8, drag: 0.4, floor: 0.03 });
+    this.light(p.clone().setY(p.y + 0.6), 0xff9a40, 18 * scale, 0.35);
+    this.shake = Math.max(this.shake, 0.09 * scale);
+  }
+
   splash(pos, scale = 1) {
     const p = pos.clone(); p.y = 0.05;
     this.ring(p, 0.2 * scale, 2.0 * scale, 0.9, 0xeaf6f4, 0.4);

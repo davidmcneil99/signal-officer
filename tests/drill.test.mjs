@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STEPS, tipFor, Drill } from '../src/drill.js';
+import { STEPS, tipFor, Drill, firstPick } from '../src/drill.js';
 import { MORSE } from '../src/morse.js';
 
 test('the drill starts with a single dot, then a single dash', () => {
@@ -64,4 +64,9 @@ test('every drill target sits in the lower part of the map, clear of the coach c
     assert.ok(s.at[1] >= 0.58 && s.at[1] <= 0.8, s.word + ' is too high or too low: ' + s.at[1]);
     assert.ok(s.at[0] >= 0.2 && s.at[0] <= 0.85, s.word + ' is too near a side: ' + s.at[0]);
   }
+});
+
+test('the menu marks the drill for someone new to the key, but not for someone who has just played a campaign out', () => {
+  assert.equal(firstPick({ drilled: false }), 'drill'); assert.equal(firstPick({ drilled: true }), 'campaign');
+  assert.equal(firstPick({ drilled: false, campaigned: true }), 'campaign');
 });
