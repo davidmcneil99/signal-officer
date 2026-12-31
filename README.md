@@ -28,13 +28,60 @@ There are three ways in from the title card:
   strong against some and weak against others, and the order form shows which. The port's battery can fire
   one barrage at a time. There are four levels: Recruit, Reserve, Regular and Veteran.
 
+## Scores and the leaderboard
+
+Every copy of the game keeps your ten best arcade games on the device. The website also has a leaderboard,
+shared by everyone who plays there. Only arcade scores go on it: the campaign and the drill have no board.
+The Android app, and a copy run from a folder, have no shared board. They show YOUR BEST GAMES instead.
+
+**Signing.** After your first arcade game that scores, the website asks you to sign your report with a call
+sign. You key it in morse, and an alphabet chart is on the card. Stop for 1.2 seconds to end a letter. RUB OUT
+takes back a letter, SEND signs, and SKIP leaves the score unsent. TYPE INSTEAD gives an ordinary text box. A
+keyed call sign is letters only. A typed one can also have digits and single spaces. Ten characters is the
+most. The call sign is remembered on the device, and CHANGE CALL SIGN on the leaderboard changes it.
+
+**What is kept.** The board holds one row for each call sign: its best game. A row is the call sign, the
+score, the wave reached, the units destroyed, the best streak, the version of the scoring rules and the time
+it arrived. The game sends nothing else about you. A score made without a connection waits on the device. It
+is sent when the game is next opened, or the leaderboard is next looked at, with a connection.
+
+### Setting up a board
+
+The scores live in a Cloud Firestore database, in a Firebase project on the free plan. There are no accounts
+and there is no server to run. To give your own copy a board:
+
+1. Make a Firebase project with a Firestore database in it.
+2. Put the project's id in `web/site.json`, under `board`. Without a `board` entry the site has no shared board.
+3. Publish the rules in `web/firestore.rules`, from the `web` folder:
+   `firebase deploy --only firestore:rules --project <project-id>`
+4. Check the board: `node web/check_board.mjs <project-id>`. It writes one row, reads it back and removes it.
+5. Build the site with `npm run build:site`.
+
+**One rules file serves two games.** This board shares its Firebase project with another game, Taller Than
+Trees. A project has only one set of rules, and publishing replaces all of it. So `web/firestore.rules` holds
+the rules of both games, and the same file belongs in both repositories. Never publish a file with only one
+game's rules: the other game's board would stop working.
+
+### What the board cannot do
+
+- **It cannot tell a real score from a made-up one.** The rules refuse a score that is too high for its wave
+  and units destroyed. They cannot prove that the game was played. Anyone who reads this code can send a score.
+- **Call signs are public, and nobody checks them first.** Someone can sign with a rude word. The owner of the
+  Firebase project can delete a row in the Firebase console.
+- **A call sign belongs to whoever uses it.** Two players with the same one share a row.
+- **Changing your call sign leaves the old row on the board.** Your best game is offered again under the new one.
+- **Both games share one free daily allowance.** If it runs out, both boards go quiet until the next day. The
+  free plan cannot run up a bill.
+- **One name is reserved.** `ZZ PROBE` is the row that `web/check_board.mjs` uses. Anyone can write or remove
+  it. The game never shows it.
+
 ## What is in here
 
 | Path | What it is |
 |---|---|
 | `index.html`, `src/`, `lib/` | The game: plain JavaScript modules, drawn with Three.js (carried in `lib/`). |
 | `docs/` | The website that GitHub Pages serves. It is built from the game by `web/build_site.py`; do not edit it by hand. |
-| `web/` | The website builder, its icons and link-preview picture, and a test that opens the built site on a phone-sized screen, online and offline. |
+| `web/` | The website builder, its icons and link-preview picture, the leaderboard's database rules, and tests of the built site and of the board. |
 | `app/` | The Android app: a small shell that shows the same game full screen from files packed inside it, and its build script. |
 | `tests/` | Tests of the morse keyer, the drill, the campaign rules and the built website. |
 
@@ -45,7 +92,13 @@ npm run serve          # the game at http://localhost:8377
 npm test               # every test
 npm run build:site     # rebuilds docs/
 npm run test:site      # opens the built site on a phone-sized screen, online and offline; needs Playwright
+npm run test:board     # the leaderboard's rules and code, against a local Firestore emulator
+npm run test:site:board  # the site test, and signs for scores by touch, against the same emulator
 ```
+
+The last two need the Firebase command line tool (`firebase-tools`), which needs Java 25 in its current
+version. They use a made-up project id, `demo-so`, and never touch the real board. `npm run test:site` blocks
+every request to it.
 
 The Android app is built with `python app/build_apk.py`, which needs the Android SDK build tools and a JDK.
 The key that signs the app is not in this repository, so a build made elsewhere is signed with a new key and
