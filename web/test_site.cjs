@@ -14,7 +14,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 // (firebase emulators:exec sets FIRESTORE_EMULATOR_HOST for the command it runs)
 const EMULATOR = process.env.BOARD_HOST || (process.env.FIRESTORE_EMULATOR_HOST ? 'http://' + process.env.FIRESTORE_EMULATOR_HOST : '');
 if (EMULATOR && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(EMULATOR)) { console.error('test_site.cjs uses a local emulator only, not ' + EMULATOR); process.exit(2); }
-const REAL = 'taller-than-trees', LOCAL = 'demo-so', COLL = 'signal_officer_scores', BOARD = 'https://firestore.googleapis.com/';
+// The project the site is built for: the one address board requests may be meant for, and never reach.
+const REAL = (JSON.parse(fs.readFileSync(path.join(__dirname, 'site.json'), 'utf8')).board || {}).project;
+if (!REAL) { console.error('test_site.cjs needs a board to look for: web/site.json names none'); process.exit(2); }
+const LOCAL = 'demo-so', COLL = 'signal_officer_scores', BOARD = 'https://firestore.googleapis.com/';
 
 (async () => {
   const server = http.createServer((req, res) => {
@@ -95,6 +98,7 @@ const REAL = 'taller-than-trees', LOCAL = 'demo-so', COLL = 'signal_officer_scor
     p.endGame = async (g) => {
       await page.evaluate((g) => { const { game, begin, gameOver, step } = window.__game; begin('arcade'); Object.assign(game, g); game.paused = true; gameOver(); step(2.5); game.paused = false; }, g);
       check('SIGN YOUR REPORT is up', await page.locator('#sign').evaluate((el) => !el.classList.contains('off') && /SIGN YOUR REPORT/.test(el.textContent)));
+      await wait(600); // (its buttons take no taps for the first half second)
     };
     // the finger on the key: the middle of the strip, where there is no button, held for a real time
     p.key = async (code) => {
