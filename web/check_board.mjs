@@ -19,10 +19,26 @@ const call = async (path, body, method) => { try { const r = await fetch(docs + 
 const row = (score) => ({ writes: [{ update: { name: `${root}/${COLL}/${PROBE}`, fields: { name: { stringValue: PROBE }, score: num(score), wave: num(1), kills: num(0), streak: num(0), v: num(1) } }, updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }] }] });
 const here = `/${COLL}/${encodeURIComponent(PROBE)}`, remove = () => call(':commit', { writes: [{ delete: `${root}/${COLL}/${PROBE}` }] });
 
+// (No process.exit() here: on Windows, Node 24 can crash if it is told to quit while a request's connection is
+// still closing. The script leaves this block early instead, sets the exit code and ends by itself.)
+checks: {
 const first = await call(':runQuery', { structuredQuery: { from: [{ collectionId: COLL }], orderBy: [{ field: { fieldPath: 'score' }, direction: 'DESCENDING' }], limit: 3 } });
 check('the board can be read without an account', first.status === 200, `(status ${first.status}${first.status === 403 ? ': the rules are not published, or the project or its database does not exist' : first.status === 0 ? ': the service could not be reached' : ''})`);
-if (first.status !== 200) { console.log('\nBOARD CHECK FAIL: nothing further was tried'); process.exit(1); }
-check('nothing but the boards is open', (await call('/elsewhere/x')).status === 403);
+if (first.status !== 200) { console.log('\nBOARD CHECK FAIL: nothing further was tried'); failed = -1; break checks; }
+// Nothing is written to the board unless the rest of the database is shut: under open rules these checks would be
+// changing a database anyone can change. The write is tried on a new document only (it can overwrite nothing), and
+// taken away again if it gets in.
+const stray = `${root}/elsewhere/zz-board-check`;
+const shut = async () => {
+  const read = (await call('/elsewhere/x')).status;
+  if (read !== 403) return { ok: false, detail: `(reading another collection: status ${read})` };
+  const wrote = (await call(':commit', { writes: [{ update: { name: stray, fields: {} }, currentDocument: { exists: false } }] })).status;
+  if (wrote === 200) await call(':commit', { writes: [{ delete: stray }] });
+  return { ok: wrote === 403, detail: wrote === 403 ? '' : `(writing to another collection: status ${wrote})` };
+};
+const closed = await shut();
+check('nothing but the boards is open', closed.ok, closed.detail);
+if (!closed.ok) { console.log('\nBOARD CHECK FAIL: nothing was written to the board'); failed = -1; break checks; }
 await remove(); // (in case an earlier check was cut short)
 check('a score higher than its game could make is refused', (await call(':commit', row(scoreCap(0, 1) + 1))).status === 403);
 const b = new Board({ project, host, collection: COLL });
@@ -41,9 +57,11 @@ await offer(1);
 check('a lower one leaves it in place', b.sent === 'kept' && b.best === 2, `(sent: ${b.sent}, best ${b.best})`);
 await b.refresh('', true);
 check('the game\'s own code reads the board', b.status === 'ready' && Array.isArray(b.rows) && !b.rows.some((r) => r.name === PROBE), `(${(b.rows || []).length} rows shown, ${b.count} stored; the checking row is never shown)`);
-check('a player\'s row cannot be removed', (await call(':commit', { writes: [{ delete: `${root}/${COLL}/NOBODY` }] })).status === 403);
+// (no player can be called this: names are capitals. So nothing real is lost if the rules let it through.)
+check('a player\'s row cannot be removed', (await call(':commit', { writes: [{ delete: `${root}/${COLL}/nobody` }] })).status === 403);
 const gone = await remove();
 check('the checking row is removed again', gone.status === 200 && (await call(here)).status === 404, `(status ${gone.status})`);
 
-console.log(failed ? `\nBOARD CHECK FAIL (${failed})` : '\nBOARD CHECK PASS: the board at project ' + project + ' works, and holds nothing from this check');
-process.exit(failed ? 1 : 0);
+if (failed >= 0) console.log(failed ? `\nBOARD CHECK FAIL (${failed})` : '\nBOARD CHECK PASS: the board at project ' + project + ' works, and holds nothing from this check');
+}
+process.exitCode = failed ? 1 : 0;

@@ -71,6 +71,11 @@ await refuse('a score that is text', game({ name: str('TEXT'), score: str('6000'
 await refuse('a wave with decimals', game({ name: str('DEC WAVE'), wave: { doubleValue: 4.5 } }));
 await refuse('a version of nought', game({ name: str('V NOUGHT'), v: num(0) }));
 await refuse('a version of a hundred', game({ name: str('V HUNDRED'), v: num(100) }));
+await accept('a version of ninety-nine is accepted', game({ name: str('V NINETY9'), v: num(99) }));
+await refuse('kills with decimals', game({ name: str('DEC KILLS'), kills: { doubleValue: 30.5 } }));
+await refuse('a streak with decimals', game({ name: str('DEC STREAK'), streak: { doubleValue: 12.5 } }));
+await refuse('a version with decimals', game({ name: str('DEC V'), v: { doubleValue: 1.5 } }));
+await refuse('a whole score sent as a double', game({ name: str('WHOLE DEC'), score: { doubleValue: 6000 } }));
 
 // The number checks, each beside what the game's own plausible() says of the same game: the two must agree.
 const numbers = async (what, e, ok) => {
@@ -108,8 +113,35 @@ for (const [kills, wave] of [[0, 1], [30, 4], [500, 40]]) {
 { const del = await remove(COLL, 'TESTER'); check('refused: deleting a player\'s row', open && del.status === 403, `(got ${del.status})`);
   const kept = await get(`/${COLL}/TESTER`), best = kept.json && kept.json.fields ? kept.json.fields.score.integerValue : 'missing';
   check('after all that, the stored score is the best one sent', best === '6500', best);
-  // TESTER, A, AB CD EF 7, and the eight number checks that were to be accepted
-  const n = await count(COLL); check('none of the refused writes left a record', n === 11, `(${n} records)`);
+  // TESTER, A, AB CD EF 7, V NINETY9, and the eight number checks that were to be accepted
+  const n = await count(COLL); check('none of the refused writes left a record', n === 12, `(${n} records)`);
+}
+
+// ---- the update path: the same guards hold for a row that is already there
+// Each attempt is on a row of its own (a good game of 6000) and offers a higher score, so that "not a better score"
+// is never what refuses it, and an attempt that wrongly gets through cannot hide the next one.
+{
+  let n = 0;
+  const row = async () => { const name = 'UPDATE ' + ++n; const r = await write(COLL, game({ name: str(name) })); return { name, ready: r.status === 200 }; };
+  const better = (name, o = {}) => game({ name: str(name), score: num(7000), ...o });
+  const doc = (name) => `${root}/${COLL}/${name}`;
+  const commit = (w) => post(':commit', { writes: [w] });
+  const stamp = { fieldPath: 'at', setToServerValue: 'REQUEST_TIME' };
+  const attempt = async (what, send, want = 403) => { const { name, ready } = await row(); const r = await send(name); check(what, ready && r.status === want, ready && r.status === want ? '' : ready ? `(got ${r.status})` : '(the row to update could not be made)'); return name; };
+  await attempt('update: a good better score is accepted', (name) => write(COLL, better(name)), 200);
+  await attempt('refused update: an extra field', (name) => write(COLL, better(name, { admin: { booleanValue: true } })));
+  await attempt('refused update: a time chosen by the sender', (name) => write(COLL, better(name, { at: { timestampValue: '2030-01-01T00:00:00Z' } }), { noTime: true }));
+  await attempt('refused update: another name written into the row', (name) => write(COLL, better('SOMEONE'), { id: name }));
+  await attempt('refused update: a score over the cap for its kills and wave', (name) => write(COLL, better(name, { score: num(scoreCap(30, 4) + 1) })));
+  await attempt('refused update: the score alone, by update mask', (name) => commit({ update: { name: doc(name), fields: { score: num(7000) } }, updateMask: { fieldPaths: ['score'] } }));
+  const raise = (name, by, more = []) => commit({ transform: { document: doc(name), fieldTransforms: [{ fieldPath: 'score', increment: num(by) }, ...more] } });
+  await attempt('refused update: an increment on the score alone', (name) => raise(name, 1000));
+  // With a fresh server time beside it, an increment leaves a whole, well-formed, better record, and the rules judge
+  // the record that would result: it is a better score like any other, held to the same cap.
+  const up = await attempt('update: an increment with a server time is accepted, up to the cap', (name) => raise(name, scoreCap(30, 4) - 6000, [stamp]), 200);
+  const got = await get(`/${COLL}/${encodeURIComponent(up)}`), now = got.json && got.json.fields ? got.json.fields.score.integerValue : 'missing';
+  check('... and leaves the raised score in the row', now === String(scoreCap(30, 4)), now);
+  await attempt('refused update: an increment past the cap', (name) => raise(name, scoreCap(30, 4) - 6000 + 1, [stamp]));
 }
 
 // ---- the game's own code
