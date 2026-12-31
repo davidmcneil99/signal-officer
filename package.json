@@ -1,0 +1,14 @@
+{
+  "name": "signal-officer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve": "python -m http.server 8377",
+    "test": "node --test tests/*.test.mjs",
+    "build:site": "python web/build_site.py",
+    "build:app": "python app/build_apk.py",
+    "test:site": "node web/test_site.cjs"
+  },
+  "version": "2.10.0",
+  "description": "Signal Officer: a war-room game played on one telegraph key, drawn in 3D with Three.js."
+}

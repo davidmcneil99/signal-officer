@@ -1,0 +1,15 @@
+# the app's signing key and its password: never in the repository
+app/keystore/
+*.jks
+*.keystore
+
+# build output and caches
+app/build/
+app/www/
+*.apk
+node_modules/
+
+# editor and system clutter
+.DS_Store
+*.log
+__pycache__/

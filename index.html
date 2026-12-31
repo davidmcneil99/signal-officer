@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Signal Officer</title>
+<meta name="claude:search" content="Signal Officer is a morse code defence game for the browser, on a PC or a phone held sideways. You tap out short morse orders on a telegraph key to direct a field battery, a destroyer and an anti-aircraft gun against enemy tanks, ships and aircraft crossing a wartime map table. It is 3D, built with Three.js: a lamp-lit desk, a paper operations map, brass and wood. A typing game in the spirit of Touch Type Tale, with dots and dashes instead of letters.">
+<style>
+  :root { --s: 1; --sheet: 1; --paper: #eadfbf; --ink: #1d1812; --red: #a8261d; --blue: #22468a; }
+  * { -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0b0806; overflow: hidden; }
+  body { font-family: "Courier New", Courier, monospace; color: var(--ink); user-select: none; -webkit-user-select: none; touch-action: none; }
+  canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; outline: none; -webkit-touch-callout: none; }
+  .card {
+    position: fixed; background: var(--paper);
+    background-image: radial-gradient(ellipse at 20% 10%, rgba(255,250,230,.55), transparent 60%), radial-gradient(ellipse at 90% 100%, rgba(120,84,40,.22), transparent 55%);
+    box-shadow: 0 10px 26px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.35) inset; pointer-events: none;
+  }
+  #hud-left { bottom: 14px; left: 16px; padding: 9px 16px 8px; transform: scale(var(--s)) rotate(-1.1deg); transform-origin: 0 100%; min-width: 190px; }
+  #hud-right { bottom: 14px; right: 16px; padding: 9px 16px 8px; transform: scale(var(--s)) rotate(0.9deg); transform-origin: 100% 100%; text-align: right; }
+  .lbl { font: 700 10px Georgia, serif; letter-spacing: .22em; color: #5a4a36; text-transform: uppercase; }
+  .val { font: 700 25px "Courier New", monospace; line-height: 1.05; }
+  .row { display: flex; gap: 22px; align-items: flex-end; }
+  #pips { display: flex; gap: 6px; justify-content: flex-end; margin-top: 3px; }
+  .pip { width: 17px; height: 22px; background: var(--blue); clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%); transition: background .4s, transform .4s; }
+  .pip.lost { background: rgba(60,46,30,.22); transform: scale(.8); }
+  #banner {
+    position: fixed; top: 21%; left: 50%; transform: translate(-50%, -50%) scale(var(--s)) rotate(-1.4deg); padding: 14px 34px 12px; white-space: nowrap; text-align: center;
+    opacity: 0; transition: opacity .5s; border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: -7px;
+  }
+  #banner.show { opacity: 1; }
+  #banner .t { font: 700 30px Georgia, serif; letter-spacing: .2em; }
+  #banner .s { font: 700 15px "Courier New", monospace; margin-top: 5px; letter-spacing: .06em; }
+  #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(170,20,10,.6) 100%); }
+  #veil { position: fixed; inset: 0; background: rgba(8,5,3,.62); transition: opacity .8s; pointer-events: none; }
+  #veil.off { opacity: 0; }
+  #sheet {
+    position: fixed; left: 50%; top: 48%; width: 600px; transform: translate(-50%, -50%) scale(var(--sheet)) rotate(-.8deg);
+    padding: 30px 38px 26px; transition: opacity .6s, transform .6s; pointer-events: none;
+  }
+  #sheet.off { opacity: 0; transform: translate(-50%, -46%) scale(calc(var(--sheet) * .97)) rotate(-.8deg); }
+  #sheet::before { content: ""; position: absolute; inset: 9px; border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 4px; pointer-events: none; }
+  #sheet h1 { font: 700 44px Georgia, serif; letter-spacing: .2em; margin: 6px 0 0; text-align: center; }
+  #sheet .sub { font: italic 15px Georgia, serif; text-align: center; margin: 4px 0 14px; color: #4a3c2a; }
+  #sheet .wire { font: 700 15.5px/1.5 "Courier New", monospace; border-top: 1px solid rgba(29,24,18,.5); border-bottom: 1px solid rgba(29,24,18,.5); padding: 11px 2px; margin-bottom: 13px; text-transform: uppercase; }
+  #sheet ul { margin: 0; padding: 0; list-style: none; font: 15px/1.5 Georgia, serif; }
+  #sheet li { padding-left: 20px; position: relative; margin: 3px 0; }
+  #sheet li::before { content: "—"; position: absolute; left: 0; }
+  kbd { font: 700 13px "Courier New", monospace; border: 1.5px solid var(--ink); border-radius: 3px; padding: 0 6px; background: rgba(255,255,255,.35); }
+  .dot, .dash { display: inline-block; height: 10px; background: var(--ink); vertical-align: middle; margin: 0 2px; }
+  .dot { width: 10px; border-radius: 50%; } .dash { width: 28px; border-radius: 3px; }
+  .sw { display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 3px; }
+  .stamp { position: absolute; right: 30px; top: 24px; font: 900 19px "Arial Black", Impact, sans-serif; color: var(--red); border: 3px solid var(--red); padding: 1px 9px; transform: rotate(9deg); opacity: .7; letter-spacing: .1em; }
+  #hint { z-index: 3; position: fixed; top: 12px; left: 50%; transform: translateX(-50%) scale(var(--s)); transform-origin: 50% 0; font: 700 15px "Courier New", monospace; color: #1d1812; background: #eadfbf; padding: 6px 16px; box-shadow: 0 6px 16px rgba(0,0,0,.5); letter-spacing: .04em; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .8s; }
+  .tc { display: none; } .touch .tc { display: inline; } .touch .kb { display: none; }
+  /* a phone screen is short: the title card keeps only what is needed to choose, the drill teaches the rest */
+  .touch #sheet li:nth-child(2), .touch #sheet li:nth-child(4) { display: none; }
+  .touch #sheet { padding: 22px 34px 16px; } .touch #sheet .wire { padding: 7px 2px; margin-bottom: 9px; } .touch #menu { margin-top: 10px; }
+  #pad { position: fixed; top: 10px; right: 12px; display: none; gap: 8px; transform: scale(var(--s)); transform-origin: 100% 0; }
+  .touch #pad { display: flex; }
+  #pad button { font: 700 13px "Courier New", monospace; letter-spacing: .08em; color: var(--ink); background: var(--paper); border: 1.5px solid var(--ink); border-radius: 3px; padding: 7px 11px; box-shadow: 0 4px 10px rgba(0,0,0,.5); touch-action: manipulation; }
+  #pad button:active { background: #cdbf98; }
+  #rotate { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; text-align: center; background: #0b0806; color: #eadfbf; font: 700 20px/1.5 Georgia, serif; letter-spacing: .08em; padding: 30px; }
+  @media (orientation: portrait) { .touch #rotate { display: flex; } }
+  #coach { top: 10px; left: 50%; width: 430px; padding: 9px 16px 10px; transform: translateX(-50%) scale(var(--s)); transform-origin: 50% 0; text-align: center; opacity: 0; transition: opacity .4s; border: 2px solid var(--ink); }
+  #coach.show { opacity: 1; }
+  /* Nothing is ever shown over the map. News from the field: cue cards on the desk (PC) or one line in the margin (phone). */
+  #cards { z-index: 3; position: fixed; right: 14px; bottom: 82px; width: 232px; display: flex; flex-direction: column; gap: 7px; transform: scale(var(--s)); transform-origin: 100% 100%; pointer-events: none; }
+  .touch #cards { display: none; }
+  .cue { background: repeating-linear-gradient(#f3ead0, #f3ead0 17px, #d9cba6 18px); border: 1px solid rgba(29,24,18,.55); border-top: 3px solid var(--red); padding: 6px 11px 7px; box-shadow: 0 7px 16px rgba(0,0,0,.55); color: var(--ink); transition: opacity .6s, transform .25s; }
+  .cue:nth-child(odd) { transform: rotate(-.9deg); } .cue:nth-child(even) { transform: rotate(.7deg) translateX(-5px); }
+  .cue.new { transform: translateY(14px); opacity: 0; } .cue.old { opacity: 0; }
+  .cue .h { font: 700 10px "Courier New", monospace; letter-spacing: .14em; opacity: .65; }
+  .cue .t { font: 700 14px "Courier New", monospace; letter-spacing: .05em; line-height: 18px; }
+  .cue .b { font: 12px/18px "Courier New", monospace; }
+  #note { z-index: 5; position: fixed; top: 12px; left: 50%; transform: translateX(-50%) scale(var(--s)); transform-origin: 50% 0; font: 700 15px "Courier New", monospace; color: #f1e7c8; background: #2a2118; border: 1px solid #f1e7c8; padding: 6px 16px; box-shadow: 0 6px 16px rgba(0,0,0,.5); letter-spacing: .04em; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .3s; }
+  #note.show { opacity: 1; }
+  .noting #hint, .noting #coach.strip { visibility: hidden; }
+  /* the drill card: beside the map on PC, a strip in the margin on a phone */
+  html:not(.touch) #coach:not(.strip) { top: auto; left: auto; right: 14px; bottom: 82px; width: 236px; padding: 7px 12px 8px; transform: scale(var(--s)); transform-origin: 100% 100%; }
+  html:not(.touch) #coach:not(.strip) .t { font-size: 17px; letter-spacing: .08em; }
+  html:not(.touch) #coach:not(.strip) .x { font-size: 13px; line-height: 1.25; }
+  html:not(.touch) #coach:not(.strip) #coach-tip { min-height: 16px; font-size: 12px; }
+  html:not(.touch) #coach:not(.strip) #meter, html:not(.touch) #coach:not(.strip) #meter-l { width: 210px; }
+  html:not(.touch) #coach:not(.strip) button { margin-top: 4px; padding: 4px 8px; }
+  #coach.show:not(.strip) ~ #cards { display: none; } /* the drill card has the desk to itself */
+  #coach.strip.drill { width: 470px; padding-right: 292px; }
+  #coach.strip.drill #meter { display: block !important; position: absolute; right: 124px; top: 50%; transform: translateY(-50%); width: 150px; margin: 0; }
+  #coach.strip.drill #coach-tip { display: block !important; min-height: 0; margin: 0; font-size: 12px; }
+  /* campaign briefing: a slim strip above the map, so it never sits on a town or an order tag */
+  #coach.strip { top: 3px; width: 640px; padding: 4px 124px 5px 14px; text-align: left; }
+  #coach.strip .lbl { display: inline; margin-right: 8px; }
+  #coach.strip .t { display: inline; font-size: 14px; letter-spacing: .1em; margin: 0; }
+  #coach.strip .x { font-size: 13px; line-height: 1.22; margin-top: 1px; }
+  #coach.strip #coach-tip, #coach.strip #meter, #coach.strip #meter-l { display: none !important; }
+  #coach.strip button { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); margin: 0; padding: 5px 8px; }
+  #pause { z-index: 40; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(var(--s)); padding: 16px 30px 18px; text-align: center; border: 2px solid var(--ink); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #pause.show { opacity: 1; pointer-events: auto; }
+  #pause .t { font: 700 28px Georgia, serif; letter-spacing: .22em; }
+  #pause .s { font: 700 12px "Courier New", monospace; letter-spacing: .06em; margin: 4px 0 12px; opacity: .75; }
+  #pause button { font: 700 15px "Courier New", monospace; letter-spacing: .1em; color: var(--ink); background: transparent; border: 2px solid var(--ink); border-radius: 3px; padding: 11px 18px; margin: 0 6px; min-width: 150px; touch-action: manipulation; cursor: pointer; }
+  #pause button:active { background: #cdbf98; }
+  #pause #p-resume { border-color: var(--red); color: var(--red); }
+  #coach .t { font: 700 21px Georgia, serif; letter-spacing: .14em; margin: 2px 0 3px; }
+  #coach .x { font: 15px/1.35 Georgia, serif; }
+  #coach-tip { font: 700 13px/1.25 "Courier New", monospace; color: var(--red); min-height: 33px; margin-top: 3px; }
+  #meter { position: relative; height: 16px; margin: 5px auto 0; width: 260px; border: 1.5px solid var(--ink); background: rgba(255,255,255,.35); }
+  #meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ink); }
+  #meter.dash i { background: var(--red); }
+  #meter::after { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 2px; background: var(--red); }
+  #meter-l { display: flex; width: 260px; margin: 2px auto 0; font: 700 11px "Courier New", monospace; letter-spacing: .12em; }
+  #meter-l span { flex: 1; opacity: .45; } #meter-l span.on { opacity: 1; color: var(--red); }
+  #coach button { pointer-events: auto; font: 700 12px "Courier New", monospace; letter-spacing: .08em; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 3px; padding: 5px 10px; margin-top: 7px; touch-action: manipulation; cursor: pointer; }
+  #coach:not(.show) button, #sheet.off button { pointer-events: none; }
+  #menu { display: flex; gap: 14px; margin-top: 16px; }
+  #menu button { flex: 1; pointer-events: auto; cursor: pointer; background: rgba(255,255,255,.28); color: var(--ink); border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: -6px; border-radius: 2px; padding: 13px 8px 11px; touch-action: manipulation; }
+  #menu button b { display: block; font: 700 16px Georgia, serif; letter-spacing: .1em; white-space: nowrap; }
+  #menu { gap: 10px; }
+  #levels { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; font: italic 13px Georgia, serif; color: #4a3c2a; }
+  #levels button { pointer-events: auto; cursor: pointer; font: 700 11px "Courier New", monospace; letter-spacing: .08em; color: var(--ink); background: transparent; border: 1.5px solid rgba(29,24,18,.45); border-radius: 2px; padding: 4px 8px; touch-action: manipulation; }
+  #levels button.on { border-color: var(--red); color: var(--red); background: rgba(255,255,255,.3); }
+  #sheet.off #levels button { pointer-events: none; }
+  #menu button small { display: block; font: italic 12px Georgia, serif; margin-top: 3px; color: #4a3c2a; white-space: nowrap; }
+  #menu button.pick { border-color: var(--red); outline-color: var(--red); } #menu button.pick b { color: var(--red); }
+  #menu button:active { background: #cdbf98; }
+  #go-note { text-align: center; font: italic 14px Georgia, serif; margin-top: 4px; color: #4a3c2a; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: #eadfbf; font: 16px Georgia, serif; text-align: center; padding: 30px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./lib/three.module.js",
+  "three/addons/": "./lib/addons/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="flash"></div>
+<div id="hud-left" class="card">
+  <div class="row">
+    <div><div class="lbl" id="l-a">Wave</div><div class="val" id="wave">—</div></div>
+    <div><div class="lbl" id="l-b">Score</div><div class="val" id="score">0</div></div>
+    <div><div class="lbl" id="l-c">Streak</div><div class="val" id="streak">0</div></div>
+  </div>
+</div>
+<div id="hud-right" class="card">
+  <div class="lbl">Port Halden H.Q.</div>
+  <div id="pips"></div>
+</div>
+<div id="banner" class="card"><div class="t" id="banner-t"></div><div class="s" id="banner-s"></div></div>
+<div id="veil"></div>
+<div id="sheet" class="card">
+  <div class="stamp" id="sheet-stamp">URGENT</div>
+  <h1 id="sheet-title">SIGNAL OFFICER</h1>
+  <div class="sub" id="sheet-sub">Port Halden Sector &nbsp;·&nbsp; Fourth Army Signals</div>
+  <div class="wire" id="sheet-wire">Enemy advancing by land sea and air stop<br>Key each order in morse to direct our guns stop<br>Hold the port at all costs stop</div>
+  <ul id="sheet-list">
+    <li><span class="kb">The telegraph key is <kbd>SPACE</kbd> or a mouse click. A short press is a dot <span class="dot"></span>, a long press is a dash <span class="dash"></span>.</span><span class="tc">The whole screen is the telegraph key. A quick tap is a dot <span class="dot"></span>, a longer hold is a dash <span class="dash"></span>.</span></li>
+    <li>Every enemy carries a tag. Copy its dots and dashes. Each letter is revealed as you finish it; finish the word and the guns fire.</li>
+    <li><span class="sw" style="background:#586430"></span>field battery &nbsp; <span class="sw" style="background:#274766"></span>destroyer &nbsp; <span class="sw" style="background:#8a4a1c"></span>anti-aircraft</li>
+    <li><span class="kb"><kbd>ESC</kbd> or the brass DROP button lets go of a target &nbsp; <kbd>P</kbd> pause &nbsp; <kbd>M</kbd> mute</span><span class="tc">The brass DROP button by your left thumb lets go of a target. Pause and sound are at the top right.</span></li>
+  </ul>
+  <div id="menu"><button id="m-drill"><b>SIGNALS DRILL</b><small>learn the key</small></button><button id="m-game"><b>ARCADE</b><small>practice: hold the port</small></button><button id="m-camp"><b>CAMPAIGN</b><small>win the map</small></button></div>
+  <div id="levels"><span>Campaign:</span><button data-l="recruit">RECRUIT</button><button data-l="regular">REGULAR</button><button data-l="veteran">VETERAN</button></div>
+  <div id="go-note"></div>
+</div>
+<div id="hint">COPY THE MARKS ON ANY TAG <span class="kb">WITH <kbd>SPACE</kbd></span> &nbsp; TAP = <span class="dot"></span> &nbsp; HOLD = <span class="dash"></span></div>
+<div id="coach" class="card"><div class="lbl" id="coach-n"></div><div class="t" id="coach-t"></div><div class="x" id="coach-x"></div><div id="coach-tip"></div><div id="meter"><i id="meter-fill"></i></div><div id="meter-l"><span id="meter-dot">DOT</span><span id="meter-dash">DASH</span></div><button id="coach-skip">SKIP THE DRILL</button></div>
+<div id="cards"></div>
+<div id="note"></div>
+<div id="pause" class="card"><div class="t">PAUSED</div><div class="s" id="pause-s"></div><button id="p-resume">RESUME</button><button id="p-menu">MAIN MENU</button></div>
+<div id="pad"><button id="b-pause">PAUSE</button><button id="b-mute">SOUND</button><button id="b-log">LOG</button></div>
+<div id="rotate">Turn your phone sideways<br>to take your post.</div>
+<div id="err"></div>
+<script type="module">
+  import('./src/main.js').catch((e) => {
+    const el = document.getElementById('err');
+    el.style.display = 'flex';
+    el.textContent = 'Could not start: ' + e.message;
+    console.error(e);
+  });
+</script>
+</body>
+</html>
