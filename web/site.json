@@ -1,5 +1,6 @@
 {
   "url": "https://davidmcneil99.github.io/signal-officer/",
   "name": "Signal Officer",
-  "description": "A war-room game played on one telegraph key. Tap out short orders in morse code to direct ground, sea and air forces across a battle map on your desk; each letter shows in English as you finish it."
+  "description": "A war-room game played on one telegraph key. Tap out short orders in morse code to direct ground, sea and air forces across a battle map on your desk; each letter shows in English as you finish it.",
+  "board": { "project": "taller-than-trees", "collection": "signal_officer_scores" }
 }

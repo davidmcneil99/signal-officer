@@ -3,9 +3,10 @@
 
     python web/build_site.py           (run from the project folder)
 
-It is the same game as index.html at the top of the project, with two differences:
+It is the same game as index.html at the top of the project, with three differences:
   - it can be added to a phone's home screen, where it opens full screen like an app (manifest, icons);
-  - it stores itself on the device and then opens without a connection (sw.js).
+  - it stores itself on the device and then opens without a connection (sw.js);
+  - it has the shared leaderboard, if web/site.json names one under "board" (a Firebase project and a collection).
 The game already carries its 3D engine (lib/), so it needs nothing from other sites.
 Its address, name and description are in web/site.json. The address is only used for the picture and text
 that a messaging app shows when the link is shared: everything else is relative, so the folder works at any path."""
@@ -49,6 +50,12 @@ def main():
         '<meta property="og:image:height" content="630">',
         '<meta name="twitter:card" content="summary_large_image">',
     ])
+    board = site.get('board') or {}
+    if board.get('project'):   # the game reads this (boardConfig in src/board.js); a page without it has no shared board
+        project, collection = board['project'], board.get('collection', '')
+        assert re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', project), 'site.json: not a Firebase project id: %r' % project
+        assert re.fullmatch(r'[a-z_]{3,40}', collection), 'site.json: not a collection name: %r' % collection
+        head += '\n<script>window.SO_BOARD = %s;</script>' % json.dumps({'project': project, 'collection': collection})
     html, k1 = re.subn(r'<title>[^<]*</title>', lambda m: head, html)
     worker = ("<script>\n// keeps a copy of the game on this device, so that it opens without a connection after the first visit\n"
               "if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });\n</script>\n</body>")
@@ -79,5 +86,6 @@ def main():
     sw = sw.replace('__VERSION__', version).replace('__FILES__', json.dumps(['./'] + files, indent=1))
     open(os.path.join(DOCS, 'sw.js'), 'w', encoding='utf8', newline='\n').write(sw)
     print('docs: %.2f MB, %d files kept on the device, version %s' % (total / 1e6, len(files) + 1, version))
+    print('leaderboard: %s' % ('on, %s / %s' % (board['project'], board['collection']) if board.get('project') else 'off'))
 
 if __name__ == '__main__': main()
