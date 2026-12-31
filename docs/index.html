@@ -22,6 +22,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<script>window.SO_BOARD = {"project": "taller-than-trees", "collection": "signal_officer_scores"};</script>
 <meta name="claude:search" content="Signal Officer is a morse code defence game for the browser, on a PC or a phone held sideways. You tap out short morse orders on a telegraph key to direct a field battery, a destroyer and an anti-aircraft gun against enemy tanks, ships and aircraft crossing a wartime map table. It is 3D, built with Three.js: a lamp-lit desk, a paper operations map, brass and wood. A typing game in the spirit of Touch Type Tale, with dots and dashes instead of letters.">
 <style>
   :root { --s: 1; --sheet: 1; --paper: #eadfbf; --ink: #1d1812; --red: #a8261d; --blue: #22468a; }
@@ -83,6 +84,52 @@
   .touch #sheet.won .stamp, .touch #sheet.fell .stamp { top: 168px; } .touch #sheet.fell.port .stamp { top: 198px; }
   #sheet.won::before { border-color: var(--blue); outline-color: var(--blue); } #sheet.won h1 { color: #1c3c78; } #sheet.won .stamp { color: var(--blue); border-color: var(--blue); }
   #sheet.fell { background-color: #d3cab4; } #sheet.fell::before { border: 9px solid #17120d; outline: none; inset: 7px; }
+  /* what the board made of the score: its line is kept open from the start, so that nothing moves when the reply comes */
+  #sheet-result { display: none; } #sheet-result.on { display: block; min-height: 22px; margin: -3px 0 9px; text-align: center; font: 700 17px/22px "Courier New", monospace; letter-spacing: .08em; color: var(--red); }
+  .touch #sheet-result.on { margin: -5px 0 -2px; }
+  /* signing the report: the card is paper, its buttons and text box take taps, everything else is the telegraph key */
+  #sign { position: fixed; left: 50%; top: 50%; width: 528px; padding: 22px 36px 20px; transform: translate(-50%, -50%) scale(var(--sheet)) rotate(-.5deg); text-align: center; transition: opacity .3s; }
+  #sign.off { opacity: 0; visibility: hidden; }
+  #sign::before { content: ""; position: absolute; inset: 9px; border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 4px; pointer-events: none; }
+  #sign h2 { font: 700 28px Georgia, serif; letter-spacing: .16em; margin: 2px 0 0; }
+  #sign .sub { font: italic 14px/18px Georgia, serif; margin: 2px 0 8px; color: #4a3c2a; }
+  #sign-strip { display: flex; align-items: center; justify-content: space-between; height: 42px; padding: 0 14px; border: 1.5px solid var(--ink); background: rgba(255,255,255,.4); transition: background .25s; }
+  #sign-strip.bad { background: #d9796c; transition: none; }
+  #sign-name { font: 700 27px "Courier New", monospace; letter-spacing: .14em; white-space: pre; }
+  #sign-code { white-space: nowrap; }
+  #sign-bar { height: 6px; margin: 5px 0 9px; background: rgba(29,24,18,.13); } #sign-bar i { display: block; height: 100%; width: 0; background: var(--red); }
+  #sign-chart { display: grid; grid-template-columns: repeat(9, 1fr); gap: 4px; }
+  #sign-chart div { border: 1px solid rgba(29,24,18,.35); padding: 2px 0 5px; line-height: 0; white-space: nowrap; }
+  #sign-chart div.lit { background: var(--red); border-color: var(--red); color: #fff8e6; }
+  #sign-chart b { display: block; font: 700 18px/20px "Courier New", monospace; }
+  #sign-chart .dot, #sign-chart .dash { height: 5px; margin: 0 1.2px; background: currentColor; } #sign-chart .dot { width: 5px; } #sign-chart .dash { width: 12px; }
+  #sign-input { display: none; box-sizing: border-box; width: 100%; height: 42px; padding: 0 14px; border: 1.5px solid var(--ink); border-radius: 0; background: rgba(255,255,255,.55); color: var(--ink); font: 700 27px "Courier New", monospace; letter-spacing: .14em; text-transform: uppercase; pointer-events: auto; user-select: text; -webkit-user-select: text; }
+  /* typing needs no chart: the card is then short enough to stay above a phone's keyboard */
+  #sign.typing #sign-input { display: block; } #sign.typing #sign-strip, #sign.typing #sign-bar, #sign.typing #sign-chart, #sign .t-type, #sign.typing .t-key { display: none; } #sign.typing .t-type { display: inline; }
+  #sign-buttons { display: flex; gap: 9px; margin-top: 13px; }
+  #sign-buttons button { flex: 1 1 auto; pointer-events: auto; cursor: pointer; touch-action: manipulation; font: 700 15px "Courier New", monospace; letter-spacing: .06em; white-space: nowrap; color: var(--ink); background: rgba(255,255,255,.28); border: 2px solid var(--ink); border-radius: 3px; padding: 12px 8px; }
+  #sign-buttons button:active { background: #cdbf98; }
+  #sign-buttons #sign-send { border-color: var(--red); color: var(--red); } #sign-buttons #sign-send:disabled { opacity: .4; cursor: default; }
+  #sign.off button, #sign.off input { pointer-events: none; }
+  /* the board: the shared scores, or the best games on this device. Ten rows on a phone, twenty otherwise. */
+  #board { position: fixed; left: 50%; top: 50%; width: 520px; padding: 22px 36px 20px; transform: translate(-50%, -50%) scale(var(--sheet)) rotate(-.4deg); transition: opacity .3s; }
+  #board.off { opacity: 0; visibility: hidden; }
+  #board::before { content: ""; position: absolute; inset: 9px; border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 4px; pointer-events: none; }
+  #board h2 { font: 700 27px/30px Georgia, serif; letter-spacing: .16em; margin: 1px 0 4px; text-align: center; }
+  #board .line { display: grid; grid-template-columns: 54px 1fr 100px 62px 112px; padding: 0 8px; font: 700 15px/18px "Courier New", monospace; border-bottom: 1px solid rgba(29,24,18,.16); }
+  .touch #board .line { font-size: 16px; line-height: 22px; }
+  #board .line span { text-align: right; white-space: nowrap; overflow: hidden; } #board .line span:first-child { padding-right: 16px; } #board:not(.local) .line span:nth-child(2) { text-align: left; letter-spacing: .06em; }
+  #board.local .line { grid-template-columns: 54px 1fr 70px 112px 124px; }
+  #board .line.head { font: 700 10px/16px Georgia, serif; letter-spacing: .1em; color: #5a4a36; border-bottom: 1.5px solid var(--ink); }
+  #board .line.head span:first-child { padding-right: 0; text-align: left; }
+  #board .line.me { color: #fff8e6; background: var(--red); }
+  #board .none { padding: 44px 0; text-align: center; font: italic 17px Georgia, serif; }
+  #board.stale #board-rows, #board.stale #board-own { opacity: .45; }
+  #board-own:not(:empty) { margin-top: 5px; }
+  #board-state { margin: 7px 0 0; text-align: center; font: italic 14px/18px Georgia, serif; color: #4a3c2a; }
+  #board-buttons { display: flex; gap: 9px; margin-top: 8px; }
+  #board-buttons button { flex: 1; pointer-events: auto; cursor: pointer; touch-action: manipulation; font: 700 15px "Courier New", monospace; letter-spacing: .06em; white-space: nowrap; color: var(--ink); background: rgba(255,255,255,.28); border: 2px solid var(--ink); border-radius: 3px; padding: 10px 8px; }
+  #board-buttons button:active { background: #cdbf98; } #board.off button { pointer-events: none; }
   #hint { z-index: 3; position: fixed; top: 12px; left: 50%; transform: translateX(-50%) scale(var(--s)); transform-origin: 50% 0; font: 700 15px "Courier New", monospace; color: #1d1812; background: #eadfbf; padding: 6px 16px; box-shadow: 0 6px 16px rgba(0,0,0,.5); letter-spacing: .04em; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .8s; }
   .tc { display: none; } .touch .tc { display: inline; } .touch .kb { display: none; }
   /* a phone screen is short: the title card keeps only what is needed to choose, the drill teaches the rest */
@@ -154,7 +201,12 @@
   #menu button { flex: 1; pointer-events: auto; cursor: pointer; background: rgba(255,255,255,.28); color: var(--ink); border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: -6px; border-radius: 2px; padding: 13px 8px 11px; touch-action: manipulation; }
   #menu button b { display: block; font: 700 16px Georgia, serif; letter-spacing: .1em; white-space: nowrap; }
   #menu { gap: 10px; }
-  #levels { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; font: italic 13px Georgia, serif; color: #4a3c2a; }
+  /* the board's button stands beside the levels: the end card on a phone has no room for another row */
+  #foot { display: flex; justify-content: space-between; align-items: stretch; margin-top: 8px; }
+  #m-board { pointer-events: auto; cursor: pointer; touch-action: manipulation; font: 700 12px "Courier New", monospace; letter-spacing: .04em; white-space: nowrap; color: var(--ink); background: rgba(255,255,255,.28); border: 2px solid var(--ink); border-radius: 2px; padding: 4px 9px; }
+  #m-board:active { background: #cdbf98; }
+  #sheet.won #m-board, #sheet.fell #m-board { display: none; }
+  #levels { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-left: auto; font: italic 13px Georgia, serif; color: #4a3c2a; }
   #levels button { pointer-events: auto; cursor: pointer; font: 700 11px "Courier New", monospace; letter-spacing: .08em; color: var(--ink); background: transparent; border: 1.5px solid rgba(29,24,18,.45); border-radius: 2px; padding: 4px 8px; touch-action: manipulation; }
   #levels button small { display: block; font: italic 11px/12px Georgia, serif; letter-spacing: 0; }
   #levels button.on { border-color: var(--red); color: var(--red); background: rgba(255,255,255,.3); }
@@ -194,6 +246,7 @@
   <div class="sub" id="sheet-sub">Port Halden Sector &nbsp;·&nbsp; Fourth Army Signals</div>
   <canvas id="sheet-pieces" width="1048" height="120"></canvas>
   <div class="wire" id="sheet-wire">Key every order in morse stop<br>Arcade: hold the port by land sea and air stop<br>Campaign: take and hold four gateway towns stop</div>
+  <div id="sheet-result"></div>
   <ul id="sheet-list">
     <li><span class="kb">The telegraph key is <kbd>SPACE</kbd> or a mouse click. A short press is a dot <span class="dot"></span>, a long press is a dash <span class="dash"></span>.</span><span class="tc">The whole screen is the telegraph key. A quick tap is a dot <span class="dot"></span>, a longer hold is a dash <span class="dash"></span>.</span></li>
     <li>Every enemy carries a tag. Copy its dots and dashes. Each letter is revealed as you finish it; finish the word and the guns fire.</li>
@@ -201,8 +254,24 @@
     <li><span class="kb"><kbd>ESC</kbd> or the brass DROP button lets go of a target &nbsp; <kbd>P</kbd> pause &nbsp; <kbd>M</kbd> mute</span><span class="tc">The brass DROP button by your left thumb lets go of a target. Pause and sound are at the top right.</span></li>
   </ul>
   <div id="menu"><button id="m-drill"><b>SIGNALS DRILL</b><small>learn the key</small></button><button id="m-game"><b>ARCADE</b><small>practice: hold the port</small></button><button id="m-camp"><b>CAMPAIGN</b><small>win the map</small></button></div>
-  <div id="levels"><span>Campaign:</span><button data-l="recruit">RECRUIT<small>easy</small></button><button data-l="reserve">RESERVE<small>medium</small></button><button data-l="regular">REGULAR<small>hard</small></button><button data-l="veteran">VETERAN<small>hardest</small></button></div>
+  <div id="foot"><button id="m-board">LEADERBOARD</button><div id="levels"><span>Campaign:</span><button data-l="recruit">RECRUIT<small>easy</small></button><button data-l="reserve">RESERVE<small>medium</small></button><button data-l="regular">REGULAR<small>hard</small></button><button data-l="veteran">VETERAN<small>hardest</small></button></div></div>
   <div id="go-note"></div>
+</div>
+<div id="sign" class="card off">
+  <h2>SIGN YOUR REPORT</h2>
+  <div class="sub"><span class="t-key"><span class="kb">Key your call sign in morse with <kbd>SPACE</kbd> or the mouse.</span><span class="tc">Key your call sign in morse: the screen is the key.</span> A pause ends each letter.</span><span class="t-type">Type your call sign: letters and digits, ten at most.</span></div>
+  <div id="sign-strip"><span id="sign-name"></span><span id="sign-code"></span></div>
+  <div id="sign-bar"><i></i></div>
+  <input id="sign-input" type="text" aria-label="Call sign" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="send">
+  <div id="sign-chart"></div>
+  <div id="sign-buttons"><button id="sign-send" disabled>SEND</button><button id="sign-rub">RUB OUT</button><button id="sign-swap">TYPE INSTEAD</button><button id="sign-skip">SKIP</button></div>
+</div>
+<div id="board" class="card off">
+  <h2 id="board-title">LEADERBOARD</h2>
+  <div id="board-rows"></div>
+  <div id="board-own"></div>
+  <div id="board-state"></div>
+  <div id="board-buttons"><button id="board-name">CHANGE CALL SIGN</button><button id="board-close">CLOSE</button></div>
 </div>
 <div id="hint">COPY THE MARKS ON ANY TAG <span class="kb">WITH <kbd>SPACE</kbd></span> &nbsp; TAP = <span class="dot"></span> &nbsp; HOLD = <span class="dash"></span></div>
 <div id="coach" class="card"><div class="lbl" id="coach-n"></div><div class="t" id="coach-t"></div><div class="x" id="coach-x"></div><div id="coach-tip"></div><div id="meter"><i id="meter-fill"></i></div><div id="meter-l"><span id="meter-dot">DOT</span><span id="meter-dash">DASH</span></div><button id="coach-skip">SKIP THE DRILL</button></div>
