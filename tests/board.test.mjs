@@ -362,3 +362,31 @@ test("the reply to an earlier name's score is not reported as the later one's", 
   b.onchange = () => seen.push(b.sent); go(); await Promise.all([first, second]);
   assert.ok(!seen.includes('sent'), seen.join()); assert.equal(b.sent, 'waiting'); assert.equal(b.best, 0);
 });
+test('a listener that throws does not stop the score from being sent', async () => {
+  serve(accepting(6, 43));
+  const b = new Board(CFG); let told = 0;
+  b.onchange = () => { told++; throw new Error('the page fell over'); };
+  await assert.doesNotReject(async () => b.post(GAME));
+  assert.deepEqual(committed(), ['ACE']); assert.equal(b.sent, 'sent'); assert.equal(b.rank, 7);
+  assert.deepEqual(b.queue, []); assert.equal(told, 3);
+});
+test("a score accepted after another name's has gone ahead of it in the queue is not sent twice", async () => {
+  serve(accepting(0, 2));
+  const go = holdFirst((url) => url.endsWith(':commit'));
+  const b = new Board(CFG);
+  const first = b.post({ ...GAME, name: 'AB' }); await soon();
+  const second = b.post({ ...GAME, name: 'CD' }); go(); await Promise.all([first, second]);
+  assert.deepEqual(committed(), ['AB', 'CD']);
+  assert.deepEqual(b.queue, []); assert.deepEqual(JSON.parse(store.get(QUEUE_KEY)).queue, []);
+  assert.equal(b.who, 'CD'); assert.equal(b.sent, 'sent');
+});
+// (wave 0, not 1: no game reached it, so plausible() turns the row away and it is shown here but never offered to the board)
+test('hand-edited local bests are shown as whole numbers, never below 0, and never offered', () => {
+  store.set(BESTS_KEY, '[{"score":5,"wave":"x","kills":null,"streak":-3,"at":"q"}]');
+  assert.deepEqual(localBests(), [{ score: 5, wave: 0, kills: 0, streak: 0, at: 0 }]);
+  assert.equal(localBests().some(plausible), false);
+});
+test('a local best whose score is not a whole number above 0 is dropped', () => {
+  store.set(BESTS_KEY, '[{"score":0},{"score":-4},{"score":1.5},{"score":"9"},{"score":7,"wave":2,"kills":1,"streak":1,"at":9}]');
+  assert.deepEqual(localBests(), [{ score: 7, wave: 2, kills: 1, streak: 1, at: 9 }]);
+});

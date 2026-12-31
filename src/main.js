@@ -641,7 +641,7 @@ function gameOver() {
   };
   after(2.4, () => {
     if (!kept || !board.on || storedName() || !canKeepName()) { endCard(); return; }
-    $('veil').classList.remove('off');
+    $('veil').classList.remove('off'); signFrom = performance.now() + 500;
     openSign((name) => { if (name) offerBest(); endCard(0.5); });
   });
 }
@@ -757,6 +757,8 @@ function signKey(ev) {
   else if (typing) { if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key && ev.key.length === 1) $('sign-input').focus(); }
   else if (ev.code === 'Space') { ev.preventDefault(); if (!ev.repeat) press(); }
 }
+let signFrom = 0; // after a game the player may still be tapping the key: taps on the card's buttons count from here, those on the key at once
+$('sign').addEventListener('click', (ev) => { if (ev.detail && ev.timeStamp < signFrom) { ev.stopPropagation(); ev.preventDefault(); } }, true);
 $('sign-send').addEventListener('click', sendSign);
 $('sign-rub').addEventListener('click', rubOut);
 $('sign-rub').addEventListener('mousedown', (ev) => ev.preventDefault()); // the text box keeps the focus, and a phone its keyboard

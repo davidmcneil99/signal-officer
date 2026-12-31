@@ -43,7 +43,7 @@ export function nameOk(s) { return typeof s === 'string' && s.length <= 10 && /^
 const num = (v) => ({ integerValue: String(Math.max(0, Math.round(v) || 0)) });
 const readNum = (f) => (f ? +(f.integerValue !== undefined ? f.integerValue : f.doubleValue !== undefined ? f.doubleValue : 0) || 0 : 0);
 const rowOf = (f) => ({ name: (f.name && f.name.stringValue) || '', score: readNum(f.score), wave: readNum(f.wave), kills: readNum(f.kills), streak: readNum(f.streak) });
-const whole = (v) => (Number.isFinite(v) ? v : 0);
+const whole = (v) => (Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
 
 // local storage may be missing, full or hand-edited: reading gives null and writing does nothing
 const load = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
@@ -75,7 +75,8 @@ export class Board {
     if (this.on && this.queue.length) this.flush();
   }
   get on() { return !!this.cfg; }
-  tell() { if (this.onchange) this.onchange(); }
+  // (a page that fails to show the news must not stop the sending)
+  tell() { try { if (this.onchange) this.onchange(); } catch (e) { /* ignore */ } }
   save() { keep(KEEP, JSON.stringify({ queue: this.queue, rows: (this.rows || []).slice(0, TOP), count: this.count })); }
   root() { return `projects/${this.cfg.project}/databases/${this.cfg.database || '(default)'}/documents`; }
   async call(path, body) {
@@ -137,7 +138,8 @@ export class Board {
       }] });
       // (a better score for the same name may have taken this one's place in the queue while it was on its way:
       // then only the reply is noted, and the loop goes round again for the better one)
-      const drop = () => { if (this.queue[0] === q) this.queue.shift(); this.save(); };
+      // (and a score under another name may have gone ahead of it: it is taken out wherever it stands)
+      const drop = () => { const i = this.queue.indexOf(q); if (i >= 0) this.queue.splice(i, 1); this.save(); };
       if (res.ok && res.json) { drop(); say('sent', q.score); continue; }
       if (res.status === 403) {
         // The rules said no. Most often the board already holds as good a score under this name; otherwise the
@@ -190,7 +192,8 @@ export function boardConfig(params) {
 // ---- kept on this device, by every copy of the game: the ten best games, and the call sign last signed with
 export function localBests() {
   const list = load(BESTS);
-  return Array.isArray(list) ? list.filter((e) => e && Number.isFinite(e.score)).sort((a, b) => b.score - a.score).slice(0, 10) : [];
+  return Array.isArray(list) ? list.filter((e) => e && Number.isInteger(e.score) && e.score > 0)
+    .map((e) => ({ score: e.score, wave: whole(e.wave), kills: whole(e.kills), streak: whole(e.streak), at: whole(e.at) })).sort((a, b) => b.score - a.score).slice(0, 10) : [];
 }
 export function keepLocal({ score, wave, kills, streak }) {
   const list = [...localBests(), { score, wave, kills, streak, at: Date.now() }].sort((a, b) => b.score - a.score).slice(0, 10);
