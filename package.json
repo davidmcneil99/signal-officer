@@ -8,6 +8,7 @@
     "build:site": "python web/build_site.py",
     "build:app": "python app/build_apk.py",
     "test:site": "node web/test_site.cjs",
+    "test:layout": "node web/test_layout.cjs",
     "test:site:board": "cd web && firebase emulators:exec --only firestore --project demo-so \"node test_site.cjs\"",
     "test:board": "cd web && firebase emulators:exec --only firestore --project demo-so \"node test_board.mjs\""
   },

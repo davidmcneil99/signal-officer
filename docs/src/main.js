@@ -236,6 +236,7 @@ function fit() {
   camera.aspect = w / h; camera.updateProjectionMatrix();
   document.documentElement.style.setProperty('--s', Math.min(1.8, Math.max(TOUCH ? 0.72 : 0.55, Math.min(h / 760, w / 900))).toFixed(3));
   document.documentElement.style.setProperty('--sheet', Math.min(1.8, Math.max(0.5, Math.min(h / (TOUCH ? 455 : 610), w / 660))).toFixed(3));
+  document.documentElement.style.setProperty('--pad', document.getElementById('pad').offsetWidth + 'px'); // the strip at the top keeps clear of these buttons
   const pts = TOUCH ? [V3(-12.7, 0, -6.85), V3(15.7, 0, -6.85), V3(-12.8, 0, 5.15), V3(15.8, 0, 5.15), V3(0, 1.9, -7.2), V3(13, 0.9, 4.9)] : [V3(-14.3, 0, -7.0), V3(14.3, 0, -7.0), V3(-14.4, 0, 10.2), V3(14.4, 0, 10.2), V3(0, 0.9, 10.75), V3(0, 1.7, -7.6)];
   const v = V3();
   const ok = (d) => {
