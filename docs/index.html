@@ -25,7 +25,7 @@
 <script>window.SO_BOARD = {"project": "taller-than-trees", "collection": "signal_officer_scores"};</script>
 <meta name="claude:search" content="Signal Officer is a morse code defence game for the browser, on a PC or a phone held sideways. You tap out short morse orders on a telegraph key to direct a field battery, a destroyer and an anti-aircraft gun against enemy tanks, ships and aircraft crossing a wartime map table. It is 3D, built with Three.js: a lamp-lit desk, a paper operations map, brass and wood. A typing game in the spirit of Touch Type Tale, with dots and dashes instead of letters.">
 <style>
-  :root { --s: 1; --sheet: 1; --paper: #eadfbf; --ink: #1d1812; --red: #a8261d; --blue: #22468a; }
+  :root { --s: 1; --sheet: 1; --pad: 0px; --paper: #eadfbf; --ink: #1d1812; --red: #a8261d; --blue: #22468a; }
   * { -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: #0b0806; overflow: hidden; }
   body { font-family: "Courier New", Courier, monospace; color: var(--ink); user-select: none; -webkit-user-select: none; touch-action: none; }
@@ -170,7 +170,7 @@
   html:not(.touch) #coach:not(.strip) button { margin-top: 4px; padding: 4px 8px; }
   #coach.show:not(.strip) ~ #cards { display: none; } /* the drill card has the desk to itself */
   #coach.strip.drill { width: 470px; padding-right: 292px; }
-  #coach.strip.drill #meter { display: block !important; position: absolute; right: 124px; top: 50%; transform: translateY(-50%); width: 150px; margin: 0; }
+  #coach.strip.drill #meter { display: block !important; position: absolute; right: 148px; top: 50%; transform: translateY(-50%); width: 126px; margin: 0; }
   #coach.strip.drill #coach-tip { display: block !important; min-height: 0; margin: 0; font-size: 12px; }
   /* campaign briefing: a slim strip above the map, so it never sits on a town or an order tag */
   #coach.strip { top: 3px; width: 640px; padding: 4px 146px 5px 14px; text-align: left; }
@@ -179,6 +179,15 @@
   #coach.strip .x { font-size: 13px; line-height: 1.22; margin-top: 1px; }
   #coach.strip #coach-tip, #coach.strip #meter, #coach.strip #meter-l { display: none !important; }
   #coach.strip button { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); margin: 0; padding: 5px 8px; }
+  /* on a touch screen the strip stops short of PAUSE, SOUND and LOG (--pad is their width, from fit() in main.js): centred where
+     there is room, moved to the left where there is not, and narrower on the smallest phones */
+  .touch #coach.strip { --full: 804px; --end: calc(100vw - 20px - var(--pad) * var(--s)); --wide: min(var(--full), calc((var(--end) - 6px) / var(--s))); box-sizing: border-box; width: var(--wide); left: min(50%, calc(var(--end) - var(--wide) * var(--s) / 2)); }
+  .touch #coach.strip.drill { --full: 780px; }
+  @media (max-width: 735px) { /* the drill's meter and button give way before its words do: more lines would reach the map */
+    .touch #coach.strip.drill { padding-right: 188px; }
+    .touch #coach.strip.drill #meter { width: 80px; right: 96px; }
+    .touch #coach.strip.drill button { width: 78px; padding: 3px 4px; }
+  }
   #pause { z-index: 40; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(var(--s)); padding: 16px 30px 18px; text-align: center; border: 2px solid var(--ink); opacity: 0; pointer-events: none; transition: opacity .2s; }
   #pause.show { opacity: 1; pointer-events: auto; }
   #pause .t { font: 700 28px Georgia, serif; letter-spacing: .22em; }
