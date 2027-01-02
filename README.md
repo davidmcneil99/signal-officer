@@ -104,6 +104,7 @@ npm run serve          # the game at http://localhost:8377
 npm test               # every test
 npm run build:site     # rebuilds docs/
 npm run test:site      # opens the built site on a phone-sized screen, online and offline; needs Playwright
+npm run test:layout    # the strip at the top against the corner buttons, on touch screens of many sizes; needs Playwright
 npm run test:board     # the leaderboard's rules and code, against a local Firestore emulator
 npm run test:site:board  # the site test, and signs for scores by touch, against the same emulator
 ```
